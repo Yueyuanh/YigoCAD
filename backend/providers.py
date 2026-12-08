@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException
 
 from . import local_profiles
+from .interference import check_interference, summary
 from .engineering import CATALOG, washer
 from .model import xml
 from .progress import activity, model_stream, plan_event, public_summaries, responses_text
@@ -273,7 +274,9 @@ def proposal_events(provider,source,files,message,context,model,validate,live=Fa
     semantics,image=semantic_context(context,model)
     payload=dict(instruction=message,context=semantics,project_xml=source,files=files,catalog=CATALOG)
     used_text_fallback=False
-    for attempt in range(2):
+    attempt=0
+    report=None
+    while True:
         prompt=json.dumps(payload,ensure_ascii=False)
         try:
             if live:
@@ -292,7 +295,20 @@ def proposal_events(provider,source,files,message,context,model,validate,live=Fa
             else:
                 reply=inference(provider,SPEC,prompt)
         try:
+            action=json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$","",reply))
+            if isinstance(action,dict) and action.get("action")=="check_interference" and action.get("spec")=="1.0":
+                if report is not None:
+                    return source,summary(report),files
+                if live:
+                    yield activity("interference","正在计算整机干涉","按当前装配位姿检查实体交集")
+                report=check_interference(source,files)
+                payload["tool_result"]={"tool":"check_interference","report":report}
+                if live:
+                    yield activity("interference-result","整机干涉检查完成",summary(report))
+                continue
             candidate,explanation,updated=apply_answer(reply,source,files)
+            if report is not None and candidate==source and updated==files:
+                explanation+="\n\n"+summary(report)
             if live:
                 plan=plan_event(reply[:4096])
                 if plan:
@@ -307,6 +323,7 @@ def proposal_events(provider,source,files,message,context,model,validate,live=Fa
             reason=str(getattr(err,"detail",err))[:900]
             if attempt:
                 raise HTTPException(422,"Agent 计划未通过校验 · "+reason) from err
+            attempt+=1
             yield {"type":"retry","message":"方案校验未通过，正在修正。"}
             payload["validation_error"]=reason
             payload["previous_response"]=reply[:20000]

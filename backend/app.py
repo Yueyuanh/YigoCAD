@@ -1,7 +1,7 @@
 import json
 from dataclasses import asdict
-import subprocess
-from functools import lru_cache
+from .kernel import geometry
+from .interference import check_interference, summary
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -52,18 +52,6 @@ def compile(req):
         raise HTTPException(422, "XML 建模错误 · " + str(error)) from error
 
 
-@lru_cache(maxsize=24)
-def geometry(code, fmt, part=None):
-    try:
-        result = subprocess.run(["node",str(ROOT/"backend/kernel.mjs")],input=json.dumps(
-            {"code":code,"format":fmt,"part":part}).encode(),capture_output=True,timeout=25,cwd=ROOT)
-    except (OSError, subprocess.TimeoutExpired) as err:
-        raise HTTPException(503,"SCULTA 内核不可用或计算超时") from err
-    if result.returncode:
-        raise HTTPException(422,result.stderr.decode(errors="replace")[:1000])
-    return result.stdout
-
-
 def suggested_model():
     try:
         data=json.loads((ROOT/"model.local.json").read_text(encoding="utf-8-sig"))
@@ -84,6 +72,12 @@ def build(req: Project):
     model, code = compile(req)
     model["meshes"] = json.loads(geometry(code,"mesh")) if code else {}
     return model
+
+
+@app.post("/api/interference")
+def interference(req: Project):
+    compile(req)
+    return check_interference(req.xml,req.files)
 
 
 @app.get("/api/slide")

@@ -99,6 +99,19 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(self.server.auth,["Bearer test-only"]*2)
         self.assertEqual(body["input"][0]["content"][1]["type"],"input_image")
 
+    def test_agent_requests_measured_intersection(self):
+        source='<project><parameters/><stages><step name="组装"/></stages><parts><part id="block"><box x="10" y="10" z="10"/></part></parts><assembly><instance ref="block"/><instance ref="block" x="5"/><instance ref="block" x="15"/></assembly></project>'
+        token=self.provider("openai")
+        self.server.answers.extend([{"spec":"1.0","action":"check_interference","message":"检查"},
+                                    {"spec":"1.0","action":"clarify","message":"得到实测结果。"}])
+        result=plan(Instruction(xml=source,provider=token,message="检查整机干涉"))
+        report=json.loads(self.server.calls[-1][1]["messages"][1]["content"])["tool_result"]["report"]
+        self.assertEqual(report["pairs"],3)
+        self.assertEqual(len(report["collisions"]),1)
+        self.assertAlmostEqual(report["collisions"][0]["volume_mm3"],500)
+        self.assertEqual(report["unknown"],[])
+        self.assertEqual(result["xml"],source)
+
     def test_responses_stream_and_route_diagnostics(self):
         endpoint=f"http://127.0.0.1:{self.server.server_port}/v1/responses"
         provider=validate_provider("responses",endpoint+"/","fixture","",False)

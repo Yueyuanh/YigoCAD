@@ -188,6 +188,13 @@ export function mountWorkbench(api){
       }catch(err){out.textContent=err.message}};
   }
   $("simulationBtn").onclick=()=>simulation().catch(e=>toast(e.message));
+  $("interferenceBtn").onclick=()=>work(async()=>{
+    const result=await request("interference",snapshot());
+    const row=(p,value)=>`<tr><td>${esc(result.names[p.a])} (${esc(p.a)})</td><td>${esc(result.names[p.b])} (${esc(p.b)})</td><td>${esc(value)}</td></tr>`;
+    const rows=result.collisions.map(p=>row(p,Number(p.volume_mm3.toPrecision(6))+" mm³"))
+      .concat(result.unknown.map(p=>row(p,"未判定 · "+p.error))).join("");
+    modal("整机干涉检查",`<p>当前位姿 · ${result.instances} 个实例，${result.pairs} 对组合</p><b>${result.collisions.length} 对体积干涉 · ${result.unknown.length} 对未判定</b>${rows?'<table class="mini-table"><thead><tr><th>实例 A</th><th>实例 B</th><th>相交结果</th></tr></thead><tbody>'+rows+'</tbody></table>':""}<p class="note">仅检查实体体积交叠，阈值 0.000001 mm³。运动全行程需另行检查。</p>`);
+  });
   return {modelName,token(){
       if(!manual(active))return active;
       if(saved[active])return saved[active];

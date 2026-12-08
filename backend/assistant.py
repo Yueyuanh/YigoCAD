@@ -2,9 +2,12 @@ import re
 import xml.etree.ElementTree as ET
 
 from .model import xml
+from .interference import check_interference, summary
 
 
 def assistant(source, files, message, context, model):
+    if re.fullmatch(r"(?:请|帮我)?(?:检查|检测|运行|做)?(?:一下)?(?:整机|装配体?|模型)?(?:干涉|碰撞)(?:检查|检测)?[。！!？?]?",message.strip()):
+        return source,summary(check_interference(source,files)),files
     root = xml(source)
     files = files.copy()
     docs = [root]+[xml(v) for v in files.values()]
