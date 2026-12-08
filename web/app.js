@@ -1,3 +1,4 @@
+import {mountWorkbench} from "./workbench.js";
 import {viewport} from "./viewport.js";
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -5,13 +6,13 @@ const ico=(name,cls="")=>`<i data-lucide="${esc(name)}" class="${cls}"></i>`;
 const icons=()=>window.lucide?.createIcons({attrs:{"aria-hidden":"true"}});
 const pretty=v=>Number(v.toFixed(3)).toString();
 const state={xml:"",files:{},model:null,selection:null,pick:null,parameter:null,annotation:null,tab:"model",tool:"select",isolated:null,fold:new Set(),partOpen:new Set(),undo:[],redo:[],busy:false,playing:false,run:0,onlineAI:false,messages:[]};
-let view, toastTimer, drawingURL, drawingVersion=0, example, fitted=false;
+let bench,view, toastTimer, drawingURL, drawingVersion=0, example, fitted=false;
 const storeKey="yigocad.project.v1";
 function toast(message){$("toast").textContent=message;$("toast").hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").hidden=true,4600)}
 function status(text){$("status").textContent=text}
 async function request(path,data,binary=false){
   const response=await fetch("/api/"+path,data?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}:{});
-  if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(typeof error.detail==="string"?error.detail:"请求失败 · "+response.status)}
+  if(!response.ok){if(path==="plan"&&response.status===401)bench?.expired();const error=await response.json().catch(()=>({}));throw Error(typeof error.detail==="string"?error.detail:"请求失败 · "+response.status)}
   return binary?response.blob():response.json();
 }
 function snapshot(){return {xml:state.xml,files:{...state.files}}}
@@ -154,12 +155,12 @@ function sketch(i){
     if((a[axis]>cut)===(b[axis]>cut))continue;const t=(cut-a[axis])/(b[axis]-a[axis]);points.push(a.map((n,k)=>n+(b[k]-n)*t))}
     if(points.length>=2)lines+=`M${x(points[0])} ${y(points[0])}L${x(points[1])} ${y(points[1])}`;
   }
-  modal(i.name+" · 截面草图",`<svg viewBox="0 0 400 250" style="width:100%;background:#1a2426;border-radius:5px"><path d="${lines}" stroke="#a1d7c0" stroke-width="1.5" fill="none"/><path d="M35 214v14m0-5h${(xmax-xmin)*scale}m0-9v14" stroke="#82a294" fill="none"/><text x="${35+(xmax-xmin)*scale/2}" y="242" fill="#b2d8c9" font-size="12" text-anchor="middle">${pretty(xmax-xmin)} mm</text></svg><p class="note">${"XYZ"[axis]} = ${pretty(cut)} mm · 截面高度 ${pretty(ymax-ymin)} mm</p>`+i.dims.map(k=>`<button class="ghost" data-dim="${k}">${esc(state.model.parameters.find(p=>p.id===k).name)} ↗</button>`).join(""));
+  modal(i.name+" · 截面草图",`<svg viewBox="0 0 400 250" style="width:100%;background:#f2f6fa;border-radius:5px"><path d="${lines}" stroke="#26629a" stroke-width="1.5" fill="none"/><path d="M35 214v14m0-5h${(xmax-xmin)*scale}m0-9v14" stroke="#637e95" fill="none"/><text x="${35+(xmax-xmin)*scale/2}" y="242" fill="#294b69" font-size="12" text-anchor="middle">${pretty(xmax-xmin)} mm</text></svg><p class="note">${"XYZ"[axis]} = ${pretty(cut)} mm · 截面高度 ${pretty(ymax-ymin)} mm</p>`+i.dims.map(k=>`<button class="ghost" data-dim="${k}">${esc(state.model.parameters.find(p=>p.id===k).name)} ↗</button>`).join(""));
   $("dialogBody").onclick=e=>{const b=e.target.closest("[data-dim]");if(b)editDimension(b.dataset.dim)};
 }
 function hint(){const el=$("viewHint");el.replaceChildren();if(state.isolated){const b=document.createElement("button");b.textContent="← 返回装配";b.onclick=()=>isolate(null);el.append(b)}
   if(state.tool==="joint")el.append("拖动可动实例调整配合位置");if(state.tool==="annotate")el.append(" 在模型上拖动画线，随后输入修改要求");if(state.tool==="measure")el.append(" 点击顶点、边或面查看尺寸")}
-function setTool(t){state.tool=t;view.setTool(t);hint();for(const b of $("tools").querySelectorAll("[data-tool]"))b.classList.toggle("active",b.dataset.tool===t)}
+function setTool(t){state.tool=t;view.setTool(t);document.querySelectorAll("[data-command]").forEach(b=>b.classList.toggle("chosen",b.dataset.command===t));hint();for(const b of $("tools").querySelectorAll("[data-tool]"))b.classList.toggle("active",b.dataset.tool===t)}
 function toolbar(){
   const list=[["select","mouse-pointer-2","选择 / 拖动旋转"],["pan","hand","平移"],["joint","move-3d","拖动装配自由度"],["fit","scan","适应视图"],null,["measure","ruler","智能尺寸"],["annotate","pencil-line","视图标注"],["dims","dimension","尺寸可见性"]];
   $("tools").innerHTML=list.map(v=>v?`<button data-tool="${v[0]}" title="${v[2]}" aria-label="${v[2]}">${ico(v[1]==="dimension"?"scan-line":v[1])}</button>`:'<span class="sep"></span>').join("");
@@ -167,7 +168,7 @@ function toolbar(){
 }
 $("orientation").onclick=()=>btnMenu("orientation",[["box","等轴测","iso"],["square","前视图","front"],["square","俯视图","top"],["square","右视图","right"]].map(([i,n,d])=>[i,n,()=>{view.orient(d);$("orientName").textContent=n}]));
 function clearAnnotation(){state.annotation=null;$("annotationChip").hidden=true;view?.clearInk()}
-function annotation(a){state.annotation=a;const h=a.points.find(p=>p.part);if(h){select(h.part);if(h.dimensions?.length)state.parameter=h.dimensions[0]}const param=state.model.parameters.find(p=>p.id===state.parameter);$("annotationChip").innerHTML=ico("pencil-line")+" 视图标注"+(param?" · "+esc(param.name):"")+" <button id='removeInk' title='移除标注'>×</button>";$("annotationChip").hidden=false;$("removeInk").onclick=clearAnnotation;setTool("select");$("prompt").focus();icons()}
+function annotation(a){state.annotation=a;select(null);const h=a.points.find(p=>p.part);if(h){select(h.part);if(h.dimensions?.length)state.parameter=h.dimensions[0]}const param=state.model.parameters.find(p=>p.id===state.parameter);$("annotationChip").innerHTML=ico("pencil-line")+" 视图标注"+(param?" · "+esc(param.name):"")+" <button id='removeInk' title='移除标注'>×</button>";$("annotationChip").hidden=false;$("removeInk").onclick=clearAnnotation;setTool("select");$("prompt").focus();icons()}
 $("attach").onclick=()=>{tab("model");setTool("annotate")};
 async function tab(t){
   state.tab=t;document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));$("sheet").hidden=t!=="drawing";$("source").hidden=t!=="xml";
@@ -211,7 +212,7 @@ $("composer").onsubmit=async e=>{
   const before=state.model.steps.length,context={selection:state.selection,hit:state.pick,parameter:state.parameter,annotation:state.annotation,history:state.messages.slice(-8).map(m=>({role:m.role,text:m.text}))};
   state.messages.push({role:"user",text:message,label:state.annotation?"附视图标注":""});renderChat();$("prompt").value="";
   let changed=false;
-  const ok=await work(async()=>{status("正在生成建模计划");const next=await request("plan",{...snapshot(),message,context});
+  const ok=await work(async()=>{status("正在生成建模计划");const next=await request("plan",{...snapshot(),message,context:bench.context(context),provider:bench.token()});
     changed=next.xml!==state.xml||JSON.stringify(next.files)!==JSON.stringify(state.files);
     if(changed){
       const original=state.model, first=next.steps>before?before+1:1;
@@ -228,13 +229,14 @@ $("composer").onsubmit=async e=>{
       }catch(err){state.model=original;refresh();throw err}
       finally{document.querySelector(".workspace").inert=false;document.querySelector(".top").inert=false}
     }
-    state.messages.push({role:"assistant",text:next.message,label:state.onlineAI?"AI":"本地指令"});renderChat();saveLocal()});
+    state.messages.push({role:"assistant",text:next.message,label:bench.modelName()});renderChat();saveLocal()});
   if(!ok){$("prompt").value=message;state.messages.push({role:"assistant",text:"此次修改未应用，工程仍可继续编辑。"});renderChat()}
 };
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("menu").hidden=true;if(!$("dialog").open){setTool("select");if(state.isolated)isolate(null)}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.target.closest("textarea,input")){e.preventDefault();historyMove(e.shiftKey?"redo":"undo")}});
 async function init(){icons();try{
   view=viewport($("render"),$("overlay"),{pick:(h,measure)=>{select(h?.key||null,h);if(h){status(h.kind+" · "+current().name);if(measure)smart()}},context:(e,h)=>{select(h.key,h);partMenu(e)},dimension:editDimension,annotation,travel:setTravel,notice:toast});
   toolbar();example=await request("example");state.onlineAI=example.ai;$("aiMode").textContent=example.ai?"AI 模型已连接":"本地指令";
+  bench=mountWorkbench({state,$,icons,ico,esc,modal,request,work,commit,snapshot,setTool,tab,toast,btnMenu,environment:example});
   let previous;try{previous=JSON.parse(localStorage.getItem(storeKey))}catch{}
   const next={xml:example.xml,files:{}};
   if(previous?.xml){try{await commit(previous,{undo:false,fit:true});state.messages=Array.isArray(previous.messages)?previous.messages:[];renderChat()}catch{await commit(next,{undo:false,fit:true});demoChat()}}

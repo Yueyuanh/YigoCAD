@@ -1,22 +1,32 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>意构 YigoCAD · 参数化建模工作台</title>
-<link rel="icon" href="/web/mark.svg"><link rel="stylesheet" href="/web/style.css">
+<link rel="icon" href="/web/mark.svg"><link rel="stylesheet" href="/web/style.css"><link rel="stylesheet" href="/web/workbench.css">
 <script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
 <script defer src="/icons/lucide.min.js"></script></head>
 <body>
 <header class="top">
  <div class="brand"><img src="/web/mark.svg" alt=""><b>意构</b><strong>YigoCAD</strong></div>
  <div class="project-crumb"><i data-lucide="folder-closed"></i> 工作空间 <span>/</span> <b id="crumb">轴承支座装配</b></div>
- <div class="grow"></div><span id="saved"><i class="dot"></i> 本地工作区</span><div class="divider"></div>
+ <div class="grow"></div><button class="icon" id="headerLayout" title="面板布局"><i data-lucide="panels-top-left"></i></button><button class="icon" id="ribbonToggle" title="折叠或展开设计工具栏"><i data-lucide="panel-top"></i></button><span id="saved"><i class="dot"></i> 本地工作区</span><div class="divider"></div>
  <button class="btn" id="files"><i data-lucide="folder-open"></i>文件<i data-lucide="chevron-down" class="tiny"></i></button>
  <button class="btn primary" id="export"><i data-lucide="download"></i>导出<i data-lucide="chevron-down" class="tiny"></i></button>
 </header>
+<nav class="ribbon" aria-label="设计工具">
+ <div class="work-mode"><i data-lucide="component"></i><b>设计工作区</b></div>
+ <div class="tool-group">
+ <button data-command="select"><i data-lucide="mouse-pointer-2"></i>选择</button>
+ <button data-command="measure"><i data-lucide="ruler"></i>智能尺寸</button>
+ <button data-command="annotate"><i data-lucide="pencil-line"></i>视图标注</button>
+ <button data-command="joint"><i data-lucide="move-3d"></i>装配移动</button></div>
+ <div class="tool-group analysis-group"><button id="catalogBtn"><i data-lucide="nut"></i>标准件库</button><button id="simulationBtn"><i data-lucide="chart-spline"></i>静力分析</button></div>
+ <div class="ribbon-end"><button id="layoutBtn" title="面板布局"><i data-lucide="panels-top-left"></i><span>布局</span></button><button id="modelSettings"><i data-lucide="settings-2"></i><span>模型设置</span></button></div>
+</nav>
 <div class="workspace">
-<aside class="left pane">
- <div class="pane-head"><i data-lucide="panels-top-left"></i><b>模型浏览器</b><button class="icon push" id="treeToggle" title="展开或折叠模型树"><i data-lucide="list-tree"></i></button></div>
+<aside class="left pane"><div class="split vertical" data-size="left"></div><button class="rail" data-fold="left" title="展开模型浏览器"><i data-lucide="panel-left-open"></i><span>模型浏览器</span></button>
+ <div class="pane-head"><i data-lucide="panels-top-left"></i><b>模型浏览器</b><button class="icon push" id="treeToggle" title="展开或折叠模型树"><i data-lucide="list-tree"></i></button><button class="icon" data-fold="left" title="折叠模型浏览器"><i data-lucide="panel-left-close"></i></button></div>
  <div class="tree-section"><div class="eyebrow">装配结构 <span>STRUCTURE</span></div><div id="tree"></div></div>
- <section class="param-section"><div class="section-head"><i data-lucide="sliders-horizontal"></i><b>驱动参数</b><small class="push">mm</small></div>
+ <section class="param-section"><div class="split horizontal" data-size="params"></div><div class="section-head"><i data-lucide="sliders-horizontal"></i><b>驱动参数</b><small class="push">mm</small><button class="icon" data-fold="params" title="折叠或展开参数"><i data-lucide="chevrons-down"></i></button></div>
  <div id="params"></div><button id="paramsAll" class="ghost wide">查看全部参数<i data-lucide="arrow-up-right"></i></button></section>
 </aside>
 <main class="center">
@@ -28,20 +38,20 @@
  </div>
  <div class="view" id="view">
  <div id="render"></div><svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
- <div class="view-heading"><span class="overline"><em></em> MODEL SPACE</span><h1 id="viewName">轴承支座装配</h1><div id="modelMeta" class="mono">BRG-001 <span>/</span> ASSEMBLY</div></div>
+ <div class="view-heading"><span class="overline"><em></em> 正交视口</span><h1 id="viewName">轴承支座装配</h1><div id="modelMeta" class="mono">BRG-001 <span>/</span> ASSEMBLY</div></div>
  <button id="orientation" class="view-cube" title="切换标准视角"><svg width="64" height="61" viewBox="0 0 64 61"><path fill="#434c51" stroke="#7c888c" d="M32 4 56 16 32 29 8 16Z"/><path fill="#323b40" stroke="#758086" d="M8 16 32 29 32 55 8 42Z"/><path fill="#283035" stroke="#6a767c" d="M32 29 56 16 56 42 32 55Z"/><g fill="#c4d0d1" font-size="9" text-anchor="middle"><text x="32" y="20">上</text><text x="20" y="37">前</text><text x="44" y="37">右</text></g></svg><span id="orientName">等轴测</span></button>
  <div class="axis"><svg width="58" height="54" viewBox="0 0 58 54"><g fill="none" stroke-width="1.6"><path stroke="#eb907f" d="M22 35l25 6"/><path stroke="#88c99e" d="M22 35 7 43"/><path stroke="#7daeee" d="M22 35V9"/></g><g font-size="9" font-family="monospace"><text x="49" y="45" fill="#eb907f">X</text><text x="0" y="49" fill="#88c99e">Y</text><text x="19" y="8" fill="#7daeee">Z</text></g><circle cx="22" cy="35" r="2" fill="#aab4ba"/></svg></div>
  <div class="toolstrip" id="tools"></div><div id="viewHint"></div>
  <div id="sheet" hidden><div class="subbar"><b id="sheetTitle">装配工程图</b><button id="saveDrawing" class="btn">下载 SVG</button></div><img id="drawingImg" alt="当前模型的多视角工程图"></div>
  <div id="source" hidden><div class="subbar"><select id="xmlFile" aria-label="XML 文件"></select><button id="applyXml" class="btn primary">应用并重建</button></div><textarea id="xmlText" spellcheck="false" aria-label="XML 源码"></textarea></div>
  </div>
- <section class="history"><div class="section-head"><i data-lucide="history"></i><b>建模时间线</b><span class="en">HISTORY</span><div class="grow"></div><button class="ghost" id="play"><i data-lucide="play"></i>回放</button><span id="stepCount" class="counter"></span></div><div id="steps"></div><input id="scrub" type="range" min="0" step="1" aria-label="拖动回退建模历史"></section>
+ <section class="history"><div class="split horizontal" data-size="history"></div><div class="section-head"><i data-lucide="history"></i><b>建模时间线</b><span class="en">HISTORY</span><div class="grow"></div><button class="ghost" id="play"><i data-lucide="play"></i>回放</button><span id="stepCount" class="counter"></span><button class="icon" data-fold="history" title="折叠或展开时间线"><i data-lucide="chevrons-down"></i></button></div><div id="steps"></div><input id="scrub" type="range" min="0" step="1" aria-label="拖动回退建模历史"></section>
 </main>
-<aside class="right pane"><div class="pane-head"><span class="agent-symbol"><i data-lucide="sparkles"></i></span><b>意构助手</b><span class="agent-tag">Agent</span><button class="icon push" id="chatReset" title="新建对话"><i data-lucide="square-pen"></i></button></div>
+<aside class="right pane"><div class="split vertical" data-size="right"></div><button class="rail" data-fold="right" title="展开意构助手"><i data-lucide="panel-right-open"></i><span>意构助手</span></button><div class="pane-head"><span class="agent-symbol"><i data-lucide="sparkles"></i></span><b>意构助手</b><span class="agent-tag">AI</span><button class="icon push" id="chatReset" title="新建对话"><i data-lucide="square-pen"></i></button><button class="icon" data-fold="right" title="折叠助手"><i data-lucide="panel-right-close"></i></button></div>
  <div class="chat-scroll" id="chat"><div class="chat-date"><span></span>当前建模会话<span></span></div><div id="messages"></div></div>
- <div class="compose-area"><div class="suggestions" id="quick"></div><div id="annotationChip" hidden></div><form id="composer"><textarea id="prompt" rows="2" placeholder="描述模型，或告诉我如何修改…" aria-label="建模指令"></textarea><div class="compose-bar"><button type="button" class="icon" id="attach" title="在视图中标注"><i data-lucide="pencil-ruler"></i></button><span id="aiMode">本地指令</span><button class="send" title="发送" aria-label="发送"><i data-lucide="arrow-up"></i></button></div></form></div>
+ <div class="compose-area"><div class="suggestions" id="quick"></div><div id="annotationChip" hidden></div><form id="composer"><textarea id="prompt" rows="2" placeholder="描述模型，或告诉我如何修改…" aria-label="建模指令"></textarea><div class="compose-bar"><button type="button" class="icon" id="attach" title="在视图中标注"><i data-lucide="pencil-ruler"></i></button><button type="button" id="aiMode" title="选择模型">本地指令</button><button class="send" title="发送" aria-label="发送"><i data-lucide="arrow-up"></i></button></div></form></div>
 </aside></div>
-<footer><span><i class="dot"></i><b id="status">正在加载内核</b></span><span class="footer-kernel">SCULTA <i>内核</i></span><div class="grow"></div><span id="footerInfo">单位 mm</span><span class="footbrand">YigoCAD <b>v0.1</b></span></footer>
+<footer><span><i class="dot"></i><b id="status">正在加载内核</b></span><span class="footer-kernel">SCULTA <i>内核</i></span><div class="grow"></div><span id="footerInfo">单位 mm</span><span class="footbrand">YigoCAD <b>v0.2</b></span></footer>
 <div id="menu" hidden></div><dialog id="dialog"><div class="dialog-head"><b id="dialogTitle"></b><button class="icon" id="closeDialog" title="关闭"><i data-lucide="x"></i></button></div><div id="dialogBody"></div></dialog>
 <input type="file" id="importFile" accept=".xml,.json" multiple hidden><div id="toast" role="status" hidden></div>
 <script type="module" src="/web/app.js"></script></body></html>

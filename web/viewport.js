@@ -29,8 +29,8 @@ export function viewport(host,overlay,callbacks){
   scene.add(new T.HemisphereLight(0xe6f5ff,0x46534f,1.35));
   const floor=new T.Mesh(new T.PlaneGeometry(4500,4500),new T.ShadowMaterial({opacity:.25}));floor.position.z=-.14;floor.receiveShadow=true;scene.add(floor);
   const grid=new T.GridHelper(1800,180,0x5b676c,0x607178);grid.rotation.x=Math.PI/2;grid.position.z=-.11;
-  grid.material.transparent=true;grid.material.opacity=.18;scene.add(grid);
-  scene.fog=new T.FogExp2(0x242c30,.0022);
+  grid.material.transparent=true;grid.material.opacity=.14;scene.add(grid);
+  scene.fog=new T.FogExp2(0xf1f5f8,.0008);
   const controls=new OrbitControls(camera,renderer.domElement);
   controls.enableDamping=false;controls.minZoom=.1;controls.maxZoom=15;controls.maxPolarAngle=Math.PI*.96;
   const root=new T.Group();scene.add(root);const loader=new OBJLoader(),ray=new T.Raycaster();
@@ -139,8 +139,8 @@ export function viewport(host,overlay,callbacks){
         const p=normal.clone();p.setComponent(other[0],a);p.setComponent(other[1],b);
         const q=direction(p);return [32+q.x*17,29-q.y*17].join(",");
       }).join(" ");
-      svg("polygon",{points,fill:["#2a3338","#353e43","#454f54"][i],stroke:"#859298","stroke-width":.8},cubeWidget);
-      svg("text",{x:32+n.x*17,y:32-n.y*17,fill:"#c5d1d5","text-anchor":"middle","font-size":9},cubeWidget).textContent=names[i][Number(sign>0)];
+      svg("polygon",{points,fill:["#ccdae6","#deebf5","#f4f9ff"][i],stroke:"#859298","stroke-width":.8},cubeWidget);
+      svg("text",{x:32+n.x*17,y:32-n.y*17,fill:"#36526b","text-anchor":"middle","font-size":9},cubeWidget).textContent=names[i][Number(sign>0)];
     }
     const aligned=camera.position.clone().sub(controls.target).normalize().dot(V(...dirs[mode]).normalize())>.99999;
     document.getElementById("orientName").textContent=aligned?{iso:"等轴测",front:"前视图",top:"俯视图",right:"右视图"}[mode]:"自由视图";
@@ -185,7 +185,7 @@ export function viewport(host,overlay,callbacks){
       }
     }
     for(const points of [...strokes,...(activeStroke?[activeStroke]:[])]){
-      svg("polyline",{points:points.map(p=>{const v=p.world?projected(V(...p.world)):{x:p.u*host.clientWidth,y:p.v*host.clientHeight};return v.x+","+v.y}).join(" "),stroke:"#ffc77d","stroke-width":2.6,fill:"none","stroke-linecap":"round","stroke-linejoin":"round"},overlay);
+      svg("polyline",{points:points.map(p=>{const v=p.world?projected(V(...p.world)):{x:p.u*host.clientWidth,y:p.v*host.clientHeight};return v.x+","+v.y}).join(" "),stroke:"#d35d13","stroke-width":2.6,fill:"none","stroke-linecap":"round","stroke-linejoin":"round"},overlay);
     }
   }
   function screen(e){
@@ -241,6 +241,16 @@ export function viewport(host,overlay,callbacks){
     }
     return {key:obj.userData.key,kind:vertexDist<tol*.7?"顶点":best<tol?"边":"面",point:h.point.toArray(),normal:h.face.normal.toArray(),edge:best<tol?edge:null,vertex:vertexDist<tol*.7?vertex:null,...binding(h)};
   }
+  function captureAnnotation(points){
+    renderer.render(scene,camera);
+    const image=document.createElement("canvas"),ratio=Math.min(1,760/Math.max(host.clientWidth,host.clientHeight));
+    image.width=Math.max(1,Math.round(host.clientWidth*ratio));image.height=Math.max(1,Math.round(host.clientHeight*ratio));
+    const ctx=image.getContext("2d");ctx.fillStyle="#eef3f7";ctx.fillRect(0,0,image.width,image.height);
+    ctx.drawImage(renderer.domElement,0,0,image.width,image.height);ctx.beginPath();
+    points.forEach((p,i)=>ctx[i?"lineTo":"moveTo"](p.u*image.width,p.v*image.height));
+    ctx.strokeStyle="#c85711";ctx.lineWidth=3;ctx.lineCap="round";ctx.stroke();
+    return image.toDataURL("image/jpeg",.82);
+  }
   const canvas=renderer.domElement;
   canvas.addEventListener("pointercancel",()=>{
     if(jointDrag){jointDrag.m.position.set(0,0,0);jointDrag.m.quaternion.identity();jointDrag=null}
@@ -289,7 +299,7 @@ export function viewport(host,overlay,callbacks){
       if(Math.abs(d.delta)>.01)callbacks.travel(d.inst,Number((d.inst.travel+d.delta).toFixed(2)));
     }else if(activeStroke){
       strokes=[activeStroke];activeStroke=null;
-      callbacks.annotation({points:strokes[0],camera:camera.position.toArray(),target:controls.target.toArray(),projection:camera.projectionMatrix.toArray(),viewMatrix:camera.matrixWorldInverse.toArray()});schedule();
+      callbacks.annotation({image:captureAnnotation(strokes[0]),points:strokes[0],camera:camera.position.toArray(),target:controls.target.toArray(),projection:camera.projectionMatrix.toArray(),viewMatrix:camera.matrixWorldInverse.toArray()});schedule();
     }else if(start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<4&&e.button===0&&tool!=="pan"){
       callbacks.pick(pick(e),tool==="measure");
     }start=null;

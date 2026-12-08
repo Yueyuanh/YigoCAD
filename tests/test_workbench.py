@@ -1,0 +1,100 @@
+"""Run with python -m unittest discover -s tests (FastAPI and npm dependencies installed)."""
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from fastapi import HTTPException
+from backend.app import Instruction, Project, Connection, Washer, add_washer, build, connect, example, plan
+from backend.engineering import cantilever
+from backend.providers import apply_answer
+
+
+class Endpoint(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def do_POST(self):
+        payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.calls.append((self.path,payload))
+        reply=self.server.answers.pop(0)
+        if isinstance(reply,int):
+            self.send_error(reply)
+            return
+        reply=reply if isinstance(reply,str) else json.dumps(reply)
+        result=({"content":[{"type":"text","text":reply}]} if self.path.endswith("/messages")
+                else {"choices":[{"message":{"content":reply}}]})
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+
+class WorkbenchTests(unittest.TestCase):
+    def setUp(self):
+        self.xml=example()["xml"]
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),Endpoint)
+        self.server.calls=[]
+        self.server.answers=[]
+        threading.Thread(target=self.server.serve_forever,daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def provider(self,protocol,vision=False):
+        self.server.answers.append("OK")
+        configuration=Connection(protocol=protocol,base=f"http://127.0.0.1:{self.server.server_port}/v1",
+                                 model="fixture",vision=vision)
+        return connect(configuration)["token"]
+
+    def test_text_model_retries_invalid_parameter_then_rebuilds(self):
+        token=self.provider("openai")
+        self.server.answers.extend([
+            {"action":"set_parameters","spec":"1.0","values":{"D":"D"},"message":"调整孔径"},
+            {"action":"set_parameters","spec":"1.0","values":{"D":"32"},"message":"已修改"},
+        ])
+        points=[dict(part="p4",feature="内圈回转",u=.4,v=.5,world=[10,3,4],dimensions=["D"])]
+        result=plan(Instruction(xml=self.xml,provider=token,message="这里改为 32",context={
+            "annotation":{"points":points},"image":"must not be transmitted"}))
+        self.assertEqual(build(Project(xml=result["xml"]))["meshes"]["p2"]["size"][0],50)
+        path,body=self.server.calls[-1]
+        self.assertEqual(path,"/v1/chat/completions")
+        content=body["messages"][1]["content"]
+        self.assertIsInstance(content,str)
+        self.assertNotIn("must not be transmitted",content)
+        user=json.loads(content)
+        self.assertIn("validation_error",user)
+        target=user["context"]["annotation"]["targets"][0]
+        self.assertEqual(target["part"],"inner")
+        self.assertEqual(target["dimensions"]["D"]["mm"],28)
+        self.assertEqual(target["world_start_mm"],[10,3,4])
+
+    def test_anthropic_image_then_text_fallback(self):
+        token=self.provider("anthropic",True)
+        self.server.answers.extend([415,{"spec":"1.0","action":"clarify","message":"请选择目标。"}])
+        result=plan(Instruction(xml=self.xml,provider=token,message="这里",context={
+            "annotation":{"points":[]},"image":"data:image/jpeg;base64,/9j/2Q=="}))
+        self.assertEqual(result["xml"],self.xml)
+        self.assertIn("几何文本",result["message"])
+        path,image=self.server.calls[-2]
+        self.assertEqual(path,"/v1/messages")
+        self.assertEqual(image["messages"][0]["content"][1]["type"],"image")
+        self.assertEqual(len(self.server.calls[-1][1]["messages"][0]["content"]),1)
+
+    def test_invalid_replacement_and_expired_session(self):
+        with self.assertRaises(ValueError):
+            apply_answer(json.dumps({"spec":"1.0","action":"replace_project","message":"x","xml":"<project><unsupported/></project>"}),self.xml,{})
+        with self.assertRaises(HTTPException) as err:
+            plan(Instruction(xml=self.xml,provider="expired",message="test"))
+        self.assertEqual(err.exception.status_code,401)
+
+    def test_nominal_washer_and_beam_units(self):
+        added=add_washer(Washer(xml=self.xml,size="M8",position=[0,0,90]))
+        mesh=added["model"]["meshes"]["p5"]
+        for actual,expected in zip(mesh["size"],[16,16,1.6]):
+            self.assertAlmostEqual(actual,expected)
+        self.assertEqual(len(build(Project(xml=added["xml"],stage=5))["meshes"]),5)
+        result=cantilever(100,10,10,200,10)
+        self.assertAlmostEqual(result["displacement"],.02)
+        self.assertAlmostEqual(result["stress"],6)
+        self.assertAlmostEqual(result["points"][-1][1],result["displacement"])
+        self.assertTrue(cantilever(20,10,10,200,10)["warnings"])

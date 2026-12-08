@@ -137,6 +137,11 @@ def compile_model(source, files, stage=None):
                 continue
             numeric_keys = ("x","y","z","r","h","ro","ri","radius","foot","base","center","depth")
             feature["values"] = {k:val(f,k) for k in numeric_keys if k in f.attrib}
+            positive={"box":"x y z","cyl":"r h","ring":"ri ro h","arch":"radius foot depth","extrude":"depth"}
+            if any(val(f,k)<=0 for k in positive.get(f.tag,"").split()):
+                raise ValueError("实体尺寸必须为正: "+feature["name"])
+            if f.tag=="ring" and val(f,"ri")>=val(f,"ro"):
+                raise ValueError("内半径必须小于外半径")
             if f.tag == "box":
                 expr = "box" + vec(val(f,k) for k in "xyz")
             elif f.tag == "cyl":

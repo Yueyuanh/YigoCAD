@@ -9,11 +9,15 @@ from fastapi.responses import Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .assistant import assistant, enabled
+from .assistant import assistant
+from .providers import SPEC, environment, validate_provider, get_provider, remember, inference, propose
+from .engineering import CATALOG, washer, cantilever
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .model import compile_model
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="意构 YigoCAD")
+app = FastAPI(title="意构 YigoCAD",version="0.2.0")
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","[::1]","testserver"])
 
 
 class Project(BaseModel):
@@ -30,6 +34,7 @@ class Download(Project):
 class Instruction(Project):
     message: str = Field(max_length=5000)
     context: dict = Field(default_factory=dict)
+    provider: str | None = Field(default=None,max_length=96)
 
 
 def compile(req):
@@ -55,7 +60,7 @@ def geometry(code, fmt, part=None):
 
 @app.get("/api/example")
 def example():
-    return {"xml":(ROOT/"examples/bearing.xml").read_text(encoding="utf-8-sig"),"ai":enabled()}
+    return {"xml":(ROOT/"examples/bearing.xml").read_text(encoding="utf-8-sig"),"ai":bool(environment()),"model":environment().model if environment() else None, "vision":bool(environment() and environment().vision)}
 
 
 @app.post("/api/build")
@@ -85,13 +90,79 @@ def export(req: Download):
 @app.post("/api/plan")
 def plan(req: Instruction):
     model, _ = compile(req)
-    try:
-        updated, message, files = assistant(req.xml,req.files,req.message,req.context,model)
-    except Exception as err:
-        raise HTTPException(502,"模型服务未返回有效结果，请检查服务地址、密钥和模型名称。") from err
+    provider=get_provider(req.provider)
+    if provider:
+        def validate(source,files):
+            draft=Project(xml=source,files=files)
+            result,_=compile(draft)
+            for stage in range(1,len(result["steps"])+1):
+                build(draft.model_copy(update={"stage":stage}))
+        updated,message,files=propose(provider,req.xml,req.files,req.message,req.context,model,validate)
+    else:
+        updated,message,files=assistant(req.xml,req.files,req.message,req.context,model)
     candidate = Project(xml=updated,files=files)
     result,_=compile(candidate)
     return {"xml":updated,"files":files,"message":message,"steps":len(result["steps"])}
+
+
+class Connection(BaseModel):
+    protocol: str
+    base: str = Field(max_length=512)
+    model: str = Field(max_length=160)
+    key: str = Field(default="",max_length=4096,repr=False)
+    vision: bool = False
+
+
+@app.post("/api/connect")
+def connect(req: Connection):
+    try:
+        profile=validate_provider(**req.model_dump())
+    except ValueError as err:
+        raise HTTPException(422,str(err)) from err
+    inference(profile,"You are testing an API connection. Reply with OK.","Reply OK.",probe=True)
+    return {"token":remember(profile),"model":profile.model,"vision":profile.vision}
+
+
+@app.get("/api/engineering")
+def engineering():
+    return CATALOG
+
+
+@app.get("/api/spec")
+def spec():
+    return Response(SPEC,media_type="text/plain; charset=utf-8")
+
+
+class Washer(Project):
+    size: str
+    position: list[float] = Field(min_length=3,max_length=3)
+
+
+@app.post("/api/washer")
+def add_washer(req: Washer):
+    compile(req)
+    try:
+        source=washer(req.xml,req.files,req.size,req.position)
+    except ValueError as err:
+        raise HTTPException(422,str(err)) from err
+    model=build(Project(xml=source,files=req.files))
+    return {"xml":source,"files":req.files,"model":model}
+
+
+class Beam(BaseModel):
+    length: float = Field(ge=0.000001,le=100000)
+    width: float = Field(ge=0.000001,le=100000)
+    height: float = Field(ge=0.000001,le=100000)
+    modulus: float = Field(gt=0.0001,le=100000)
+    load: float = Field(gt=0,le=100000000)
+
+
+@app.post("/api/simulate")
+def simulate(req: Beam):
+    try:
+        return cantilever(**req.model_dump())
+    except (ValueError,ArithmeticError) as err:
+        raise HTTPException(422,"计算输入超出可用范围") from err
 
 
 @app.get("/")

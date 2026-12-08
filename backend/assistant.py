@@ -1,41 +1,10 @@
-import json
-import os
 import re
-import urllib.request
 import xml.etree.ElementTree as ET
 
 from .model import xml
 
-PROMPT = """你是意构 CAD 建模助手。输出 JSON 对象，包含 message（中文简述）与 xml（修改后的完整主工程 XML）。
-XML 是毫米制 project，包含 parameters/param(id,name,value)，stages/step(name,icon)，parts/part(id,name,color,dims)，assembly。
-变量名称为 ASCII，支持 +-*/ 与括号。box(x,y,z), cyl(r,h,axis), ring(ro,ri,h,axis), bevel(width,edges), arch(radius,foot,base,center,depth)。
-特征带 step(从1开始),name,op(add/cut/intersect)，原点居中，cx,cy,cz 平移，positions 为分号隔开的 xyz 三元组。
-任意闭合多边形草图可使用 extrude(points="x,y;x,y;x,y",depth="厚度变量",plane="xy")。plane 可取 xy/xz/yz。
-装配支持嵌套 group 和 instance(ref)，可用 x,y,z,rx,ry,rz,joint(fixed/slider/revolute),axis,travel。尺寸应使用变量。
-保留用户未涉及的零件、装配、变量和步骤。引用文件为只读，可调整主文档。视口标注提供标准化屏幕坐标、投影相机和命中点。
-遇到歧义时询问并返回原 XML。仅返回数据，禁止脚本。"""
-
-
-def remote(source, files, message, context):
-    endpoint = os.getenv("YIGO_AI_BASE_URL","https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-    payload = {"model": os.environ["YIGO_AI_MODEL"], "messages":[{"role":"system","content":PROMPT},
-               {"role":"user","content":json.dumps(dict(xml=source,files=files,instruction=message,context=context),ensure_ascii=False)}]}
-    req = urllib.request.Request(endpoint, data=json.dumps(payload).encode(), headers={
-        "Content-Type":"application/json", "Authorization":"Bearer "+os.environ["YIGO_AI_KEY"]})
-    with urllib.request.urlopen(req, timeout=75) as response:
-        answer = json.load(response)["choices"][0]["message"]["content"]
-    answer = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer)
-    data = json.loads(answer)
-    return data["xml"], data["message"],files
-
-
-def enabled():
-    return bool(os.getenv("YIGO_AI_KEY") and os.getenv("YIGO_AI_MODEL"))
-
 
 def assistant(source, files, message, context, model):
-    if enabled():
-        return remote(source,files,message,context)
     root = xml(source)
     files = files.copy()
     docs = [root]+[xml(v) for v in files.values()]
@@ -49,7 +18,7 @@ def assistant(source, files, message, context, model):
             if match:
                 p.set("value",match[1])
                 changes.append(p.get("name")+" "+match[1]+" mm")
-    if not changes and (context.get("annotation") or selected) and context.get("parameter"):
+    if not changes and (selected or context.get("annotation")) and context.get("parameter") and (not context.get("annotation") or any(p.get("part") for p in context["annotation"].get("points",[]))):
         m = re.fullmatch(r"(?:把|将)?(?:这里|这个|该尺寸|标注处|尺寸)?\s*(?:改|调|设)(?:成|为|至|到)?\s*"+numeric+r"\s*(?:mm|毫米)?[。！]?",message,re.I)
         if m:
             for doc in docs:
