@@ -64,15 +64,19 @@ export function mountWorkbench(api){
   function modelName(){return active==="local"?"本地指令":active==="environment"?environment.model:profiles[active]?.model||"待配置"}
   function activate(id){active=id;write(localStorage,choiceKey,id);$("aiMode").textContent=modelName()+" ▾";state.onlineAI=active!=="local"}
   activate(active);
+  const suggested=environment.suggested;
+  const available=suggested?{...presets,[suggested.label]:[suggested.protocol,suggested.base]}:presets;
   function settings(openID=active){
     const options=Object.entries(profiles).map(([id,p])=>`<option value="${esc(id)}">${esc(p.label)} · ${esc(p.model)}</option>`).join("");
     modal("模型设置",`<form class="sheet-form" id="providerForm">
       <label class="field">模型配置<select id="profileChoice"><option value="local">本地中文指令</option>${environment.ai?'<option value="environment">服务器环境配置</option>':""}${options}<option value="new">＋ 添加 API 模型</option></select></label>
-      <div id="providerFields"><label class="field">服务商<select id="preset">${Object.keys(presets).map(n=>`<option>${esc(n)}</option>`).join("")}</select></label>
+      <div id="providerFields"><label class="field">服务商<select id="preset">${Object.keys(available).map(n=>`<option>${esc(n)}</option>`).join("")}</select></label>
       <label class="field">配置名称<input id="profileLabel" maxlength="60" placeholder="例如：机械设计助手"></label>
-      <label class="field">请求协议<select id="protocol"><option value="openai">OpenAI Chat Completions</option><option value="anthropic">Anthropic Messages</option></select></label>
+      <label class="field">请求协议<select id="protocol"><option value="openai">OpenAI Chat Completions</option><option value="responses">OpenAI Responses</option><option value="anthropic">Anthropic Messages</option></select></label>
       <label class="field">API 基础地址<input id="baseURL" type="url" maxlength="512"></label>
       <label class="field">模型 ID<input id="modelID" placeholder="服务商提供的准确模型 ID" maxlength="160"></label>
+      <label class="field" id="effortField">推理强度<select id="effort"><option value="">服务商默认</option><option>low</option><option>medium</option><option>high</option></select></label>
+      <p class="note" id="endpointPreview"></p>
       <label class="field">API Key<input id="modelKey" type="password" autocomplete="off" placeholder="仅保存在后端会话内存"></label>
       <label class="field">支持图像输入<input id="vision" type="checkbox"></label></div>
       <p class="note" id="profileHelp"></p><p class="error-text" id="profileResult" role="status"></p>
@@ -80,21 +84,34 @@ export function mountWorkbench(api){
       <p class="note"><a class="rule-link" href="/api/spec" target="_blank" rel="noopener">查看 Agent 建模规范 ↗</a></p></form>`);
     const choice=$("profileChoice"),fields=$("providerFields");
     choice.value=openID;
+    function endpointPreview(){
+      const protocol=$("protocol").value,base=$("baseURL").value.trim().replace(/\/+$/,"");
+      $("effortField").hidden=protocol!=="responses";
+      const suffix={openai:"/chat/completions",anthropic:"/messages",responses:"/responses"}[protocol];
+      const url=protocol==="responses"&&base.endsWith(suffix)?base:base+suffix;
+      $("endpointPreview").textContent=base?"POST "+url+(protocol==="responses"?" · store=false":""):"";
+    }
+    $("protocol").onchange=endpointPreview;$("baseURL").oninput=endpointPreview;
     function fill(){
-      const id=choice.value,entry=profiles[id];fields.hidden=!manual(id);$("saveProfile").hidden=fields.hidden;
+      const id=choice.value,entry=profiles[id]||(id==="new"?suggested:null);fields.hidden=!manual(id);$("saveProfile").hidden=fields.hidden;
       $("profileResult").textContent="";$("modelKey").value="";
       if(!fields.hidden){
-        $("preset").value=entry?.preset||"OpenAI";$("profileLabel").value=entry?.label||"";
+        $("preset").value=entry?.preset||(id==="new"&&suggested?suggested.label:"OpenAI");$("profileLabel").value=entry?.label||"";
         $("modelID").value=entry?.model||"";$("vision").checked=!!entry?.vision;
-        $("protocol").value=entry?.protocol||presets[$("preset").value][0];$("baseURL").value=entry?.base||presets[$("preset").value][1];
+        $("protocol").value=entry?.protocol||available[$("preset").value][0];$("baseURL").value=entry?.base||available[$("preset").value][1];
       }
+      $("effort").value=entry?.effort||"";endpointPreview();
       $("connectProfile").textContent=fields.hidden?"使用配置":sessions[id]?"使用此模型":"测试连接并使用";
       $("profileHelp").textContent=fields.hidden?(id==="local"?"使用内置中文指令。":"使用服务端环境变量中配置的模型。"):"连接测试会向该模型发送一条简短请求。标注始终提供几何文本；启用图像输入后会附上标注视图。";
     }
     choice.onchange=fill;fill();
-    $("preset").onchange=()=>{const p=presets[$("preset").value];$("protocol").value=p[0];$("baseURL").value=p[1];$("modelKey").value="";$("modelID").value="";$("vision").checked=false};
+    $("preset").onchange=()=>{
+      const name=$("preset").value,p=available[name],defaults=name===suggested?.label?suggested:null;
+      $("protocol").value=p[0];$("baseURL").value=p[1];$("modelKey").value="";
+      $("modelID").value=defaults?.model||"";$("effort").value=defaults?.effort||"";$("vision").checked=false;endpointPreview();
+    };
     function profile(){const model=$("modelID").value.trim(),base=$("baseURL").value.trim();if(!model||!base)throw Error("需要填写模型 ID 和基础地址");
-      return {label:$("profileLabel").value.trim()||$("preset").value,preset:$("preset").value,protocol:$("protocol").value,base,model,vision:$("vision").checked}}
+      return {label:$("profileLabel").value.trim()||$("preset").value,preset:$("preset").value,protocol:$("protocol").value,base,model,vision:$("vision").checked,...($("protocol").value==="responses"?{effort:$("effort").value}:{})}}
     function save(id,p){profiles[id]=p;write(localStorage,profileKey,profiles)}
     $("saveProfile").onclick=()=>{try{
       const p=profile(),id=choice.value==="new"?crypto.randomUUID():choice.value;

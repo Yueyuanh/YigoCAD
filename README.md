@@ -30,6 +30,10 @@ python run.py
 
 在工具栏打开“模型设置 → 添加 API 模型”，选择服务商，填写基础地址、模型 ID 和 API Key，再点击“测试连接并使用”。测试会调用一次真实推理。保存多个配置后，可以从输入框下方切换。OpenAI、DeepSeek 和本机 Ollama 使用 Chat Completions。Claude 可直接使用 Anthropic Messages。本机回环服务可留空密钥。云服务地址使用 HTTPS。
 
+当服务商示例使用 `wire_api = "responses"`，选择 **OpenAI Responses**，照抄其基础地址和模型 ID。意构只追加 `/responses`；原地址已包含完整端点时直接使用。设置页显示最终 POST 地址。按供应商配置选择推理强度，Responses 请求携带 `store: false`。服务端环境配置可使用 `YIGO_AI_PROTOCOL=responses` 和 `YIGO_AI_EFFORT=medium`。
+
+本机可选的 `model.local.json` 仅保存配置草稿，支持 `label`、`base`、`protocol`、`model`、`effort`。它已加入 Git 忽略列表。密钥在设置页输入。
+
 配置名称、地址、协议和模型 ID 存储在当前浏览器。密钥仅保存在后端内存中，标签页通过限时会话令牌访问。重启服务或会话过期后需重新连接。可随时选择“本地中文指令”。发送建模请求会将当前工程及相关上下文交给所选服务商；连接测试只发送简短探测文本。
 
 纯文本模型接收实例名称、零件引用、特征、尺寸表达式、世界坐标、相机信息和简化笔迹。对支持图像的模型，勾选“支持图像输入”可同时发送绘有标注的视口截图。无实体命中时仅有屏幕轨迹，Agent 规范要求询问修改目标。对于拒绝图像请求的模型，适配器会尝试用几何文本重发。

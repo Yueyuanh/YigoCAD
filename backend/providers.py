@@ -31,28 +31,31 @@ class Provider:
     model: str
     key: str
     vision: bool=False
+    effort: str = ""
 
 
 def environment():
     model=os.getenv("YIGO_AI_MODEL")
     key=os.getenv("YIGO_AI_KEY")
     if model and key:
-        return Provider("openai",os.getenv("YIGO_AI_BASE_URL","https://api.openai.com/v1").rstrip("/"),model,key,
-                        os.getenv("YIGO_AI_VISION","").lower() in ("1","true"))
+        return validate_provider(os.getenv("YIGO_AI_PROTOCOL","openai"),os.getenv("YIGO_AI_BASE_URL","https://api.openai.com/v1"),model,key,
+                                 os.getenv("YIGO_AI_VISION","").lower() in ("1","true"),os.getenv("YIGO_AI_EFFORT",""))
     return None
 
 
-def validate_provider(protocol,base,model,key,vision):
+def validate_provider(protocol,base,model,key,vision,effort=""):
     base=base.strip().rstrip("/")
     u=urlsplit(base)
     local=u.hostname in ("localhost","127.0.0.1","::1")
     if not u.hostname or u.query or u.fragment or u.username or u.password or not (u.scheme=="https" or local and u.scheme=="http"):
         raise ValueError("请输入 HTTPS 服务地址，本机服务也可使用 HTTP")
-    if protocol not in ("openai","anthropic") or not model.strip():
+    if protocol not in ("openai","anthropic","responses") or not model.strip():
         raise ValueError("请选择协议并填写模型 ID")
+    if effort not in ("","low","medium","high"):
+        raise ValueError("不支持的推理强度")
     if not key.strip() and not local:
         raise ValueError("远程服务需要 API Key")
-    return Provider(protocol,base,model.strip(),key.strip(),vision)
+    return Provider(protocol,base,model.strip(),key.strip(),vision,effort)
 
 
 def remember(provider):
@@ -86,8 +89,43 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def responses_text(data):
+    if data.get("status") in ("failed","cancelled","incomplete"):
+        raise HTTPException(502,"Responses 生成未完成，请检查模型状态或输出额度")
+    return "".join(part["text"] for item in data["output"] if item.get("type")=="message"
+                   for part in item.get("content",[]) if part.get("type")=="output_text")
+
+
+def stream_text(response):
+    fields=[]
+    chunks=[]
+    received=0
+    for raw in response:
+        received+=len(raw)
+        if received>16_000_000:
+            raise HTTPException(502,"Responses 数据流超出大小限制")
+        line=raw.decode("utf-8").rstrip("\r\n")
+        if line.startswith("data:"):
+            fields.append(line[5:].lstrip(" "))
+        if line or not fields:
+            continue
+        payload="\n".join(fields)
+        fields.clear()
+        if payload=="[DONE]":
+            break
+        event=json.loads(payload)
+        kind=event.get("type")
+        if kind=="response.output_text.delta":
+            chunks.append(event["delta"])
+        elif kind=="response.completed":
+            return responses_text(event["response"]) if event["response"].get("output") else "".join(chunks)
+        elif kind in ("error","response.failed","response.incomplete"):
+            raise HTTPException(502,"Responses 服务返回失败或未完成事件，请核对模型及额度")
+    raise HTTPException(502,"Responses 流在完成事件之前结束，请重试")
+
+
 def inference(provider,system,text,image=None,probe=False):
-    headers={"Content-Type":"application/json"}
+    headers={"Content-Type":"application/json","User-Agent":"YigoCAD/0.2.1"}
     binary=None
     if image and provider.vision:
         prefix="data:image/jpeg;base64,"
@@ -103,6 +141,18 @@ def inference(provider,system,text,image=None,probe=False):
         endpoint=provider.base+"/messages"
         headers.update({"x-api-key":provider.key,"anthropic-version":"2023-06-01"})
         body={"model":provider.model,"system":system,"messages":[{"role":"user","content":content}],"max_tokens":64 if probe else 8192}
+    elif provider.protocol=="responses":
+        endpoint=provider.base if provider.base.endswith("/responses") else provider.base+"/responses"
+        if provider.key:
+            headers["Authorization"]="Bearer "+provider.key
+        headers["Accept"]="text/event-stream, application/json"
+        content=[{"type":"input_text","text":text}]
+        if binary:
+            content.append({"type":"input_image","image_url":image})
+        body={"model":provider.model,"instructions":system,"input":[{"role":"user","content":content}],
+              "store":False,"stream":True}
+        if provider.effort:
+            body["reasoning"]={"effort":provider.effort}
     else:
         endpoint=provider.base+"/chat/completions"
         if provider.key:
@@ -112,17 +162,26 @@ def inference(provider,system,text,image=None,probe=False):
     req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect).open(req,timeout=100) as res:
-            data=json.loads(res.read(3000000))
-        if provider.protocol=="anthropic":
-            answer="".join(v["text"] for v in data["content"] if v.get("type")=="text")
-        else:
-            answer=data["choices"][0]["message"]["content"]
+            if provider.protocol=="responses" and res.headers.get_content_type()=="text/event-stream":
+                answer=stream_text(res)
+            else:
+                data=json.loads(res.read(3000000))
+                if provider.protocol=="anthropic":
+                    answer="".join(v["text"] for v in data["content"] if v.get("type")=="text")
+                elif provider.protocol=="responses":
+                    answer=responses_text(data)
+                else:
+                    answer=data["choices"][0]["message"]["content"]
         if not isinstance(answer,str) or not answer.strip():
             raise ValueError()
         return answer.strip()
     except urllib.error.HTTPError as err:
-        desc={401:"密钥无效",403:"缺少权限",404:"模型或服务路径不存在",429:"配额或请求频率受限"}.get(err.code,"请求被服务拒绝")
-        raise HTTPException(502,f"模型服务 HTTP {err.code} · {desc}") from err
+        err.close()
+        desc={401:"请检查此服务的密钥是否有效",403:"服务拒绝访问，请核对模型授权与服务商访问策略",
+              404:"模型或服务路径不存在",429:"配额或请求频率受限"}.get(err.code,"请求被服务拒绝")
+        if err.code==403 and err.headers.get_content_type()=="text/html":
+            desc="网关返回 HTML 拒绝页，请核对基础路径及网关访问策略"
+        raise HTTPException(502,f"模型服务 HTTP {err.code} · {desc}（POST {urlsplit(endpoint).path}）") from err
     except (urllib.error.URLError,socket.timeout,OSError) as err:
         raise HTTPException(502,"模型服务未响应，请检查地址、网络和服务状态") from err
     except (ValueError,KeyError,IndexError,TypeError) as err:

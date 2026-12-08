@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from fastapi import HTTPException
 from backend.app import Instruction, Project, Connection, Washer, add_washer, build, connect, example, plan
 from backend.engineering import cantilever
-from backend.providers import apply_answer
+from backend.providers import apply_answer, inference, validate_provider
 
 
 class Endpoint(BaseHTTPRequestHandler):
@@ -17,13 +17,22 @@ class Endpoint(BaseHTTPRequestHandler):
     def do_POST(self):
         payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.calls.append((self.path,payload))
+        self.server.auth.append(self.headers.get("Authorization"))
         reply=self.server.answers.pop(0)
+        if isinstance(reply,bytes):
+            self.send_response(200)
+            self.send_header("Content-Type","text/event-stream; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(reply)
+            return
         if isinstance(reply,int):
             self.send_error(reply)
             return
         reply=reply if isinstance(reply,str) else json.dumps(reply)
         result=({"content":[{"type":"text","text":reply}]} if self.path.endswith("/messages")
                 else {"choices":[{"message":{"content":reply}}]})
+        if self.path.endswith("/responses"):
+            result={"status":"completed","output":[{"type":"reasoning","summary":[]},{"type":"message","content":[{"type":"output_text","text":reply}]}]}
         self.send_response(200)
         self.send_header("Content-Type","application/json")
         self.end_headers()
@@ -35,6 +44,7 @@ class WorkbenchTests(unittest.TestCase):
         self.xml=example()["xml"]
         self.server=ThreadingHTTPServer(("127.0.0.1",0),Endpoint)
         self.server.calls=[]
+        self.server.auth=[]
         self.server.answers=[]
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -67,6 +77,43 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(target["part"],"inner")
         self.assertEqual(target["dimensions"]["D"]["mm"],28)
         self.assertEqual(target["world_start_mm"],[10,3,4])
+
+    def test_responses_connection_and_model_edit(self):
+        base=f"http://127.0.0.1:{self.server.server_port}"
+        self.server.answers.extend(["OK",{"spec":"1.0","action":"set_parameters","values":{"D":"32"},"message":"已修改"}])
+        token=connect(Connection(protocol="responses",base=base,model="fixture",key="test-only",effort="medium",vision=True))["token"]
+        result=plan(Instruction(xml=self.xml,provider=token,message="轴孔改为 32",context={
+            "annotation":{"points":[]},"image":"data:image/jpeg;base64,/9j/2Q=="}))
+        self.assertEqual(build(Project(xml=result["xml"]))["meshes"]["p2"]["size"][0],50)
+        for path,body in self.server.calls:
+            self.assertEqual(path,"/responses")
+            self.assertIs(body["store"],False)
+            self.assertIs(body["stream"],True)
+            self.assertEqual(body["reasoning"],{"effort":"medium"})
+            self.assertIn("instructions",body)
+        self.assertEqual(self.server.auth,["Bearer test-only"]*2)
+        self.assertEqual(body["input"][0]["content"][1]["type"],"input_image")
+
+    def test_responses_stream_and_route_diagnostics(self):
+        endpoint=f"http://127.0.0.1:{self.server.server_port}/v1/responses"
+        provider=validate_provider("responses",endpoint+"/","fixture","",False)
+        self.server.answers.extend([
+            b'data: {"type":"response.output_text.delta","delta":"O"}\n\n'
+            b'data: {"type":"response.output_text.delta","delta":"K"}\n\n'
+            b'data: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
+            b'data: {"type":"response.output_text.delta","delta":"partial"}\n\n',
+            403,
+        ])
+        self.assertEqual(inference(provider,"test","reply"),"OK")
+        self.assertEqual(self.server.calls[0][0],"/v1/responses")
+        with self.assertRaises(HTTPException) as stream_error:
+            inference(provider,"test","reply")
+        self.assertIn("完成事件",stream_error.exception.detail)
+        with self.assertRaises(HTTPException) as denied:
+            inference(provider,"test","reply")
+        self.assertIn("HTTP 403",denied.exception.detail)
+        self.assertIn("HTML",denied.exception.detail)
+        self.assertIn("POST /v1/responses",denied.exception.detail)
 
     def test_anthropic_image_then_text_fallback(self):
         token=self.provider("anthropic",True)

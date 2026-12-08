@@ -16,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .model import compile_model
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="意构 YigoCAD",version="0.2.0")
+app = FastAPI(title="意构 YigoCAD",version="0.2.1")
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","[::1]","testserver"])
 
 
@@ -58,9 +58,19 @@ def geometry(code, fmt, part=None):
     return result.stdout
 
 
+def suggested_model():
+    try:
+        data=json.loads((ROOT/"model.local.json").read_text(encoding="utf-8-sig"))
+        if not isinstance(data,dict) or not all(isinstance(data.get(k),str) and data[k] for k in ("label","protocol","model","base")):
+            return None
+        return {k:data[k] for k in ("label","protocol","model","base","effort") if isinstance(data.get(k),str)}
+    except (OSError,ValueError):
+        return None
+
+
 @app.get("/api/example")
 def example():
-    return {"xml":(ROOT/"examples/bearing.xml").read_text(encoding="utf-8-sig"),"ai":bool(environment()),"model":environment().model if environment() else None, "vision":bool(environment() and environment().vision)}
+    return {"xml":(ROOT/"examples/bearing.xml").read_text(encoding="utf-8-sig"),"suggested":suggested_model(),"ai":bool(environment()),"model":environment().model if environment() else None, "vision":bool(environment() and environment().vision)}
 
 
 @app.post("/api/build")
@@ -111,6 +121,7 @@ class Connection(BaseModel):
     model: str = Field(max_length=160)
     key: str = Field(default="",max_length=4096,repr=False)
     vision: bool = False
+    effort: str = Field(default="",max_length=12)
 
 
 @app.post("/api/connect")
