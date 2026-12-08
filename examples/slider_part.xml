@@ -1,0 +1,7 @@
+<library>
+  <parameters><param id="C" name="滑块长度" value="38"/></parameters>
+  <parts><part id="carriage" name="导向滑块" color="#519991" dims="C W T gap">
+    <box step="2" name="滑块毛坯" x="C" y="W+14" z="T+6" cz="3"/>
+    <box step="3" name="参数化导向槽" op="cut" x="C+2" y="W+gap*2" z="T+2" cz="-1+gap"/>
+  </part></parts>
+</library>

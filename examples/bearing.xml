@@ -1,0 +1,50 @@
+<project id="BRG-001" name="轴承支座装配" unit="mm">
+  <parameters>
+    <param id="L" name="底座长度" value="120" />
+    <param id="W" name="底座宽度" value="64" />
+    <param id="T" name="底座厚度" value="10" />
+    <param id="D" name="轴孔直径" value="28" />
+    <param id="H" name="轴心高度" value="44" />
+    <param id="B" name="座体宽度" value="32" />
+    <param id="M" name="安装孔径" value="9" />
+    <param id="R" name="轴承外径" value="D+18" />
+  </parameters>
+  <stages>
+    <step name="底座拉伸" icon="box" />
+    <step name="安装孔阵列" icon="grid-2x2" />
+    <step name="座体成形" icon="component" />
+    <step name="轴承座孔" icon="circle-dot" />
+    <step name="轴承装配" icon="layers-3" />
+  </stages>
+  <parts>
+    <part id="base" name="安装底座" color="#468b89" dims="L W T M">
+      <box step="1" name="底座轮廓" x="L" y="W" z="T" cz="T/2" />
+      <bevel step="1" name="外角倒圆" width="4" edges="vertical" />
+      <bevel step="1" name="上缘倒角" width="0.8" edges="top_rim" />
+      <cyl step="2" name="安装孔阵列" op="cut" r="M/2" h="T+2" positions="-L/2+12,-W/2+12,T/2;L/2-12,-W/2+12,T/2;-L/2+12,W/2-12,T/2;L/2-12,W/2-12,T/2" />
+      <cyl step="2" name="沉孔加工" op="cut" r="M/2+2" h="3" positions="-L/2+12,-W/2+12,T;L/2-12,-W/2+12,T;-L/2+12,W/2-12,T;L/2-12,W/2-12,T" />
+    </part>
+    <part id="housing" name="支承座体" color="#4b9591" dims="H B R">
+      <arch step="3" name="拱形轮廓拉伸" radius="R/2+8" foot="L/2-17" base="T" center="H" depth="B" />
+      <cyl step="4" name="同轴贯穿孔" op="cut" r="R/2" h="B+2" axis="y" cz="H" />
+    </part>
+    <part id="outer" name="轴承外圈" color="#bfd0d4" dims="R B D">
+      <ring step="5" name="外圈回转" ro="R/2" ri="D/2+5" h="B+2.6" axis="y" />
+    </part>
+    <part id="seal" name="防尘密封圈" color="#333e46" dims="D B">
+      <ring step="5" name="环形密封槽" ro="D/2+5" ri="D/2+2.8" h="B+1.8" axis="y" />
+    </part>
+    <part id="inner" name="轴承内圈" color="#c8d6dc" dims="D B">
+      <ring step="5" name="内圈回转" ro="D/2+2.8" ri="D/2" h="B+5" axis="y" />
+    </part>
+  </parts>
+  <assembly name="轴承支座装配">
+    <instance ref="base" />
+    <instance ref="housing" />
+    <group name="滚动轴承" z="H">
+      <instance ref="outer" />
+      <instance ref="seal" />
+      <instance ref="inner" joint="revolute" axis="y" travel="0" />
+    </group>
+  </assembly>
+</project>

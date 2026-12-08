@@ -1,0 +1,17 @@
+<project id="SLD-001" name="直线滑台装配" unit="mm">
+  <include href="slider_part.xml"/>
+  <parameters>
+    <param id="L" name="导轨长度" value="140"/>
+    <param id="W" name="导轨宽度" value="24"/>
+    <param id="T" name="导轨厚度" value="8"/>
+    <param id="gap" name="单侧间隙" value="0.3"/>
+  </parameters>
+  <stages><step name="导轨拉伸" icon="box"/><step name="滑块成形" icon="component"/><step name="开导向槽" icon="square-dashed"/></stages>
+  <parts><part id="rail" name="直线导轨" color="#91a8af" dims="L W T">
+    <box step="1" name="导轨拉伸" x="L" y="W" z="T" cz="T/2"/>
+  </part></parts>
+  <assembly>
+    <instance ref="rail"/>
+    <group name="移动组件"><instance ref="carriage" x="-20" z="T/2" joint="slider" axis="x" travel="0"/></group>
+  </assembly>
+</project>
