@@ -16,11 +16,13 @@ from .engineering import CATALOG, washer, cantilever
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .progress import activity
 from . import local_profiles
+from .projects import router as projects_router
 from .model import compile_model
 from .construction import frames, describe
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="意构 YigoCAD",version="0.3.0")
+app = FastAPI(title="意构 YigoCAD",version="0.3.1")
+app.include_router(projects_router)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","[::1]","testserver"])
 
 

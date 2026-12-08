@@ -1,4 +1,5 @@
 import {constructionPlayer,constructionStream} from './construction.js';
+import {projectStore} from './project-store.js';
 import {mountWorkbench} from "./workbench.js";
 import {viewport} from "./viewport.js";
 const $=id=>document.getElementById(id);
@@ -17,19 +18,20 @@ async function request(path,data,binary=false){
   return binary?response.blob():response.json();
 }
 function snapshot(){return {xml:state.xml,files:{...state.files}}}
-function saveLocal(){try{localStorage.setItem(storeKey,JSON.stringify({...snapshot(),messages:state.messages.slice(-24)}));$("saved").innerHTML='<i class="dot"></i> 已保存到本机'}catch{$("saved").textContent="本机存储已满"}}
+const disk=projectStore({request,snapshot,state,saved:$("saved")});
+const saveLocal=()=>disk.write();
 function stop(){state.playing=false;state.run++;if(state.model)timeline()}
 async function work(fn,onError){
   if(state.busy){toast("正在重建，请稍候");return false}
   stop();state.busy=true;status("正在重建");try{await fn();status("内核就绪");return true}catch(e){toast(e.message);onError?.(e);status("操作未完成");return false}finally{state.busy=false}
 }
-async function commit(next,{undo=true,fit=false,model=null}={}){
+async function commit(next,{undo=true,fit=false,model=null,persist=true}={}){
   const result=model||await request("build",next);
   if(undo){state.undo.push(snapshot());if(state.undo.length>40)state.undo.shift();state.redo=[]}
   state.xml=next.xml;state.files=next.files||{};state.model=result;
   if(!result.instances.some(i=>i.key===state.selection))state.selection=null;
   if(!result.instances.some(i=>i.key===state.isolated))state.isolated=null;
-  state.pick=null;clearAnnotation();refresh(fit);saveLocal();
+  state.pick=null;clearAnnotation();refresh(fit);if(persist)await saveLocal();
 }
 function refresh(fit=false){
   const m=state.model;
@@ -258,10 +260,42 @@ $("applyXml").onclick=()=>work(async()=>{
 function download(blob,name){const a=document.createElement("a");const url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 async function exportAs(fmt){try{const part=state.isolated,blob=await request("export",{...snapshot(),stage:state.model.stage,format:fmt,part},true);download(blob,(selectedIsolated()?.name||state.model.name)+"."+fmt);toast("已生成 "+fmt.toUpperCase()+" 文件")}catch(e){toast(e.message)}}
 $("saveDrawing").onclick=()=>exportAs("svg");
-$("export").onclick=()=>btnMenu("export",[["printer","STL 打印模型",()=>exportAs("stl")],["box","STEP 实体模型",()=>exportAs("step")],["file-image","SVG 工程图",()=>exportAs("svg")],["file-code-2","保存可编辑工程",saveProject]]);
-function saveProject(){if(Object.keys(state.files).length)download(new Blob([JSON.stringify(snapshot(),null,2)]),state.model.id+".yigo.json");else download(new Blob([state.xml],{type:"application/xml"}),state.model.id+".xml")}
-async function replaceProject(next,demo=false){const ok=await work(async()=>{state.selection=null;state.isolated=null;view.isolate(null);await commit(next,{fit:true});state.messages=[];demo?demoChat():renderChat();saveLocal();tab("model")});return ok}
-$("files").onclick=()=>btnMenu("files",[["file-plus-2","新建空白工程",()=>replaceProject({xml:'<project id="YIGO-001" name="未命名工程" unit="mm"><parameters/><stages><step name="工程原点" icon="axis-3d"/></stages><parts/><assembly/></project>',files:{}})],["folder-open","打开 XML / 工程包",()=>$("importFile").click()],["save","保存可编辑工程",saveProject],["move-3d","打开滑台联动示例",async()=>replaceProject(await request("slide"))],["component","打开轴承示例",()=>replaceProject({xml:example.xml,files:{}},true)]]);
+$("export").onclick=()=>btnMenu("export",[["printer","STL 打印模型",()=>exportAs("stl")],["box","STEP 实体模型",()=>exportAs("step")],["file-image","SVG 工程图",()=>exportAs("svg")],["file-code-2","下载工程包（含对话）",downloadProject],["code","下载主工程 XML",()=>download(new Blob([state.xml],{type:"application/xml"}),state.model.id+".xml")]]);
+function downloadProject(){download(new Blob([JSON.stringify(disk.bundle(),null,2)],{type:"application/json"}),state.model.id+".yigo.json")}
+async function savedLocation(force=false){
+  if(!disk.current||state.busy)return;
+  try{
+    if(force){if(!await saveLocal())throw Error($("saved").title)}else await disk.flush();
+    modal("工程保存位置",`<p>工程、引用的 XML 和全部对话已写入以下文件。</p><input class="disk-path" aria-label="工程完整路径" readonly value="${esc(disk.current.path)}"><div class="dialog-actions"><button id="copyPath" class="btn">复制路径</button><button class="btn" id="downloadCopy">下载副本</button>${navigator.userAgent.includes("Windows")?'<button class="btn primary" id="revealProject">在文件夹中显示</button>':""}</div>`);
+    if($("revealProject"))$("revealProject").onclick=()=>request("projects/reveal",{id:disk.current.id}).catch(err=>toast(err.message));
+    $("copyPath").onclick=()=>navigator.clipboard.writeText(disk.current.path).then(()=>toast("已复制路径")).catch(()=>document.querySelector(".disk-path").select());
+    $("downloadCopy").onclick=downloadProject;
+  }catch(err){toast(err.message)}
+}
+$("saved").onclick=()=>savedLocation();
+async function replaceProject(next,demo=false,fromDisk=false){
+  return work(async()=>{
+    await disk.flush();
+    const model=await request("build",{xml:next.xml,files:next.files||{}});
+    disk.attach(next,fromDisk);
+    state.undo=[];state.redo=[];state.selection=null;state.isolated=null;view.isolate(null);
+    await commit(next,{model,undo:false,fit:true,persist:false});
+    if(demo)demoChat();else renderChat();
+    if(!fromDisk)await saveLocal();
+    tab("model");
+  });
+}
+async function recentProjects(){
+  try{
+    const {items,folder}=await request("projects");
+    modal("本机工程",`<p class="note disk-folder">${esc(folder)}</p><div class="history-list">${items.map(p=>`<button data-project="${esc(p.id)}"><b>${esc(p.name)}</b><small>${esc(new Date(p.updated).toLocaleString())}${p.id===disk.current?.id?" · 当前工程":""}</small></button>`).join("")||"尚无已保存工程"}</div>`);
+    $("dialogBody").onclick=async e=>{
+      const id=e.target.closest("[data-project]")?.dataset.project;if(!id||state.busy)return;
+      try{await disk.flush();const data=await request("projects/"+id);if(await replaceProject(data,false,true))$("dialog").close()}catch(err){toast(err.message)}
+    };
+  }catch(err){toast(err.message)}
+}
+$("files").onclick=()=>btnMenu("files",[["file-plus-2","新建空白工程",()=>replaceProject({xml:'<project id="YIGO-001" name="未命名工程" unit="mm"><parameters/><stages><step name="工程原点" icon="axis-3d"/></stages><parts/><assembly/></project>',files:{}})],["history","本机工程",recentProjects],["folder-open","打开 XML / 工程包",()=>$("importFile").click()],["save","保存工程到磁盘",()=>savedLocation(true)],["download","下载工程包（含对话）",downloadProject],["move-3d","打开滑台联动示例",async()=>replaceProject(await request("slide"))],["component","打开轴承示例",()=>replaceProject({xml:example.xml,files:{}},true)]]);
 $("importFile").onchange=async e=>{try{const files=[...e.target.files];if(!files.length)return;
   if(files.length===1&&files[0].name.endsWith(".json")){const next=JSON.parse(await files[0].text());await replaceProject(next);return}
   const entries=await Promise.all(files.map(async f=>[f.name,await f.text()]));const refs=new Set(entries.flatMap(([,s])=>[...doc(s).querySelectorAll("include")].map(n=>n.getAttribute("href"))));
@@ -325,8 +359,21 @@ function showChatActivity(model,phase){
     $("chatReset").disabled=false;
   };
 }
-function demoChat(){state.messages=[{role:"user",label:"示例",text:"建立一个带四个安装孔的轴承支座，轴孔直径 28 mm，底座长度 120 mm。"},{role:"assistant",label:"示例",text:"已建立参数化装配。轴承内外圈与座孔共享尺寸，可以在视图中直接修改。",features:["底座拉伸与四孔阵列","支承座体与同轴座孔","轴承内外圈与密封圈装配"],id:"BRG-001",count:5}];renderChat()}
-$("chatReset").onclick=()=>{state.messages=[];renderChat();clearAnnotation();saveLocal();$("prompt").focus()};
+function demoChat(){state.messages.push({role:"user",label:"示例",text:"建立一个带四个安装孔的轴承支座，轴孔直径 28 mm，底座长度 120 mm。"},{role:"assistant",label:"示例",text:"已建立参数化装配。轴承内外圈与座孔共享尺寸，可以在视图中直接修改。",features:["底座拉伸与四孔阵列","支承座体与同轴座孔","轴承内外圈与密封圈装配"],id:"BRG-001",count:5});renderChat()}
+$("chatReset").onclick=()=>{
+  if(state.busy||!disk.current)return;
+  if(state.messages.length){disk.startChat();renderChat();clearAnnotation();saveLocal()}
+  $("prompt").focus();
+};
+$("chatHistory").onclick=()=>{
+  if(state.busy||!disk.current)return;
+  const current=disk.current;
+  modal("对话历史",`<p class="note">${esc(state.model.name)}</p><div class="history-list">${current.threads.map(t=>{
+    const title=t.messages.find(m=>m.role==="user")?.text||"新对话";
+    return `<button data-chat="${esc(t.id)}"><b>${esc(title.slice(0,80))}</b><small>${t.messages.length} 条消息${t.id===current.activeChat?" · 当前对话":""}</small></button>`;
+  }).join("")}</div>`);
+  $("dialogBody").onclick=e=>{const id=e.target.closest("[data-chat]")?.dataset.chat;if(id){disk.switchChat(id);renderChat();clearAnnotation();saveLocal();$("dialog").close()}};
+};
 $("quick").innerHTML=[["ruler","修改尺寸","把底座长度改为 140"],["box","添加零件","添加 40×20×8 的长方体"]].map(([i,n,v])=>`<button data-prompt="${v}">${ico(i)}${n}</button>`).join("");
 $("quick").onclick=e=>{const b=e.target.closest("button");if(b){$("prompt").value=b.dataset.prompt;$("prompt").focus()}};
 $("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("composer").requestSubmit()}};
@@ -334,13 +381,14 @@ $("composer").onsubmit=async e=>{
   e.preventDefault();const message=$("prompt").value.trim();if(!message||state.busy||!bench||!state.model)return;
   const context={selection:state.selection,hit:state.pick,parameter:state.parameter,annotation:state.annotation,history:state.messages.slice(-8).map(m=>({role:m.role,text:m.text}))};
   state.messages.push({role:"user",text:message,label:state.annotation?"附视图标注":""});renderChat();$("prompt").value="";
+  saveLocal();
   const model=bench.modelName();
   const finishActivity=showChatActivity(model,state.onlineAI?"正在提交模型请求…":"正在解析本地指令…");
   try{
     await work(async()=>{
       status("正在生成建模计划");
       const next=await runConstruction({...snapshot(),message,context:bench.context(context),provider:bench.token()},true);
-      if(next.model)await commit({xml:next.xml,files:next.files},{model:next.model});
+      if(next.model)await commit({xml:next.xml,files:next.files},{model:next.model,persist:false});
       chatTrace.add("complete",next.model?"已提交工程修改":"已完成回复");
       state.messages.push({role:"assistant",text:next.message,label:model,activity:chatTrace.rows});
     },err=>{
@@ -349,7 +397,7 @@ $("composer").onsubmit=async e=>{
       state.messages.push({role:"assistant",text:"处理失败："+err.message,label:model,activity:chatTrace.rows});
     });
   }finally{
-    finishActivity();renderChat();saveLocal();
+    finishActivity();renderChat();await saveLocal();
   }
 };
 document.addEventListener("keydown",e=>{if(stopPreview){if(e.key==="Escape")stopPreview();return}if(e.key==="Escape"){$("menu").hidden=true;if(!$("dialog").open){setTool("select");if(state.isolated)isolate(null)}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.target.closest("textarea,input")){e.preventDefault();historyMove(e.shiftKey?"redo":"undo")}});
@@ -357,9 +405,12 @@ async function init(){icons();try{
   view=viewport($("render"),$("overlay"),{pick:(h,measure)=>{select(h?.key||null,h);if(h){status(h.kind+" · "+current().name);if(measure)smart()}},context:(e,h)=>{select(h.key,h);partMenu(e)},dimension:editDimension,annotation,travel:setTravel,notice:toast});
   toolbar();example=await request("example");state.onlineAI=example.ai;$("aiMode").textContent=example.ai?"AI 模型已连接":"本地指令";
   bench=mountWorkbench({state,$,icons,ico,esc,modal,request,work,commit,snapshot,setTool,tab,toast,btnMenu,environment:example});
-  let previous;try{previous=JSON.parse(localStorage.getItem(storeKey))}catch{}
-  const next={xml:example.xml,files:{}};
-  if(previous?.xml){try{await commit(previous,{undo:false,fit:true});state.messages=Array.isArray(previous.messages)?previous.messages:[];renderChat()}catch{await commit(next,{undo:false,fit:true});demoChat()}}
-  else{await commit(next,{undo:false,fit:true});demoChat()}saveLocal();status("内核就绪");
+  const {data,fromDisk}=await disk.initial(storeKey);
+  const next=data||{xml:example.xml,files:{}};
+  await commit(next,{undo:false,fit:true,persist:false});
+  disk.attach(next,fromDisk);
+  if(data)renderChat();else demoChat();
+  if(!fromDisk)await saveLocal();
+  status("内核就绪");
 }catch(e){status("加载失败");toast(e.message);console.error(e)}}
 init();

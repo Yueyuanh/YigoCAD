@@ -67,3 +67,9 @@
 .agent-log small { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 #pendingLog li:last-child span { border-color: #8672ab; }
 #pendingIdle { display: block; color: #67768a; font-size: 10px; padding: 4px 0; }
+.disk-path { width: 100%; margin: 5px 0 14px; padding: 8px; border: 1px solid #cbd9e5; border-radius: 4px; color: #314e65; }
+.disk-folder { overflow-wrap: anywhere; }
+.history-list { display: grid; gap: 4px; max-height: 55vh; overflow: auto; }
+.history-list button { display: grid; text-align: left; gap: 4px; padding: 9px; border-bottom: 1px solid #e1e8ef; }
+.history-list b { font-size: 13px; overflow-wrap: anywhere; }
+.history-list small { color: #596d80; }

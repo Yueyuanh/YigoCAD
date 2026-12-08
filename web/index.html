@@ -8,7 +8,7 @@
 <header class="top">
  <div class="brand"><img src="/web/mark.svg" alt=""><b>意构</b><strong>YigoCAD</strong></div>
  <div class="project-crumb"><i data-lucide="folder-closed"></i> 工作空间 <span>/</span> <b id="crumb">轴承支座装配</b></div>
- <div class="grow"></div><button class="icon" id="headerLayout" title="面板布局"><i data-lucide="panels-top-left"></i></button><button class="icon" id="ribbonToggle" title="折叠或展开设计工具栏"><i data-lucide="panel-top"></i></button><span id="saved"><i class="dot"></i> 本地工作区</span><div class="divider"></div>
+ <div class="grow"></div><button class="icon" id="headerLayout" title="面板布局"><i data-lucide="panels-top-left"></i></button><button class="icon" id="ribbonToggle" title="折叠或展开设计工具栏"><i data-lucide="panel-top"></i></button><button id="saved" title="查看工程保存位置">正在打开工程…</button><div class="divider"></div>
  <button class="btn" id="files"><i data-lucide="folder-open"></i>文件<i data-lucide="chevron-down" class="tiny"></i></button>
  <button class="btn primary" id="export"><i data-lucide="download"></i>导出<i data-lucide="chevron-down" class="tiny"></i></button>
 </header>
@@ -61,7 +61,7 @@
  </section>
  <section class="history"><div class="split horizontal" data-size="history"></div><div class="section-head"><i data-lucide="history"></i><b>建模时间线</b><span class="en">HISTORY</span><div class="grow"></div><button class="ghost" id="play"><i data-lucide="play"></i>回放</button><span id="stepCount" class="counter"></span><button class="icon" data-fold="history" title="折叠或展开时间线"><i data-lucide="chevrons-down"></i></button></div><div id="steps"></div><input id="scrub" type="range" min="0" step="1" aria-label="拖动回退建模历史"></section>
 </main>
-<aside class="right pane"><div class="split vertical" data-size="right"></div><button class="rail" data-fold="right" title="展开意构助手"><i data-lucide="panel-right-open"></i><span>意构助手</span></button><div class="pane-head"><span class="agent-symbol"><i data-lucide="sparkles"></i></span><b>意构助手</b><span class="agent-tag">AI</span><button class="icon push" id="chatReset" title="新建对话"><i data-lucide="square-pen"></i></button><button class="icon" data-fold="right" title="折叠助手"><i data-lucide="panel-right-close"></i></button></div>
+<aside class="right pane"><div class="split vertical" data-size="right"></div><button class="rail" data-fold="right" title="展开意构助手"><i data-lucide="panel-right-open"></i><span>意构助手</span></button><div class="pane-head"><span class="agent-symbol"><i data-lucide="sparkles"></i></span><b>意构助手</b><span class="agent-tag">AI</span><button class="icon push" id="chatHistory" title="对话历史" aria-label="对话历史"><i data-lucide="history"></i></button><button class="icon" id="chatReset" title="新建对话"><i data-lucide="square-pen"></i></button><button class="icon" data-fold="right" title="折叠助手"><i data-lucide="panel-right-close"></i></button></div>
  <div class="chat-scroll" id="chat"><div class="chat-date"><span></span>当前建模会话<span></span></div><div id="messages"></div>
    <article class="msg assistant" id="chatPending" hidden>
      <div class="msg-head"><span class="bot-symbol"><i data-lucide="sparkles"></i></span>意构助手<small id="pendingModel"></small></div>
@@ -71,7 +71,7 @@
  </div>
  <div class="compose-area"><div class="suggestions" id="quick"></div><div id="annotationChip" hidden></div><form id="composer"><textarea id="prompt" rows="2" placeholder="描述模型，或告诉我如何修改…" aria-label="建模指令"></textarea><div class="compose-bar"><button type="button" class="icon" id="attach" title="在视图中标注"><i data-lucide="pencil-ruler"></i></button><button type="button" id="aiMode" title="选择模型">本地指令</button><button class="send" title="发送" aria-label="发送"><i data-lucide="arrow-up"></i></button></div></form></div>
 </aside></div>
-<footer><span><i class="dot"></i><b id="status">正在加载内核</b></span><span class="footer-kernel">SCULTA <i>内核</i></span><div class="grow"></div><span id="footerInfo">单位 mm</span><span class="footbrand">YigoCAD <b>v0.3.0</b></span></footer>
+<footer><span><i class="dot"></i><b id="status">正在加载内核</b></span><span class="footer-kernel">SCULTA <i>内核</i></span><div class="grow"></div><span id="footerInfo">单位 mm</span><span class="footbrand">YigoCAD <b>v0.3.1</b></span></footer>
 <div id="menu" hidden></div><dialog id="dialog"><div class="dialog-head"><b id="dialogTitle"></b><button class="icon" id="closeDialog" title="关闭"><i data-lucide="x"></i></button></div><div id="dialogBody"></div></dialog>
 <input type="file" id="importFile" accept=".xml,.json" multiple hidden><div id="toast" role="status" hidden></div>
 <script type="module" src="/web/app.js"></script></body></html>
