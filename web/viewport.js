@@ -16,7 +16,7 @@ export function viewport(host,overlay,callbacks){
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.setClearColor(0,0);
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
-  renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
+  renderer.toneMapping=T.NeutralToneMapping;renderer.toneMappingExposure=1;
   host.append(renderer.domElement);
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-100,100,100,-100,.1,5000);
   camera.up.set(0,0,1);
@@ -27,10 +27,7 @@ export function viewport(host,overlay,callbacks){
   light.castShadow=true;light.shadow.mapSize.set(2048,2048);Object.assign(light.shadow.camera,{left:-160,right:160,top:160,bottom:-160});
   light.shadow.normalBias=.1;light.shadow.bias=-.0003;scene.add(light);
   scene.add(new T.HemisphereLight(0xe6f5ff,0x46534f,1.35));
-  const floor=new T.Mesh(new T.PlaneGeometry(4500,4500),new T.ShadowMaterial({opacity:.25}));floor.position.z=-.14;floor.receiveShadow=true;scene.add(floor);
-  const grid=new T.GridHelper(1800,180,0x5b676c,0x607178);grid.rotation.x=Math.PI/2;grid.position.z=-.11;
-  grid.material.transparent=true;grid.material.opacity=.14;scene.add(grid);
-  scene.fog=new T.FogExp2(0xf1f5f8,.0008);
+  const floor=new T.Mesh(new T.PlaneGeometry(4500,4500),new T.ShadowMaterial({opacity:.12}));floor.position.z=-.14;floor.receiveShadow=true;scene.add(floor);
   const controls=new OrbitControls(camera,renderer.domElement);
   controls.enableDamping=false;controls.minZoom=.1;controls.maxZoom=15;controls.maxPolarAngle=Math.PI*.96;
   const root=new T.Group();scene.add(root);const loader=new OBJLoader(),ray=new T.Raycaster();
