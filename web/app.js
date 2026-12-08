@@ -1,5 +1,6 @@
 import {constructionPlayer,constructionStream} from './construction.js';
 import {projectStore} from './project-store.js';
+import {sketchbook} from './sketchbook.js';
 import {mountWorkbench} from "./workbench.js";
 import {viewport} from "./viewport.js";
 const $=id=>document.getElementById(id);
@@ -236,6 +237,7 @@ function clearAnnotation(){state.annotation=null;$("annotationChip").hidden=true
 function annotation(a){state.annotation=a;select(null);const h=a.points.find(p=>p.part);if(h){select(h.part);if(h.dimensions?.length)state.parameter=h.dimensions[0]}const param=state.model.parameters.find(p=>p.id===state.parameter);$("annotationChip").innerHTML=ico("pencil-line")+" 视图标注"+(param?" · "+esc(param.name):"")+" <button id='removeInk' title='移除标注'>×</button>";$("annotationChip").hidden=false;$("removeInk").onclick=clearAnnotation;setTool("select");$("prompt").focus();icons()}
 $("attach").onclick=()=>{tab("model");setTool("annotate")};
 async function tab(t){
+  $("sketchPane").hidden=t!=="sketch";$("view").hidden=t==="sketch";
   state.tab=t;document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));$("sheet").hidden=t!=="drawing";$("source").hidden=t!=="xml";
   if(t==="drawing")await loadDrawing();if(t==="xml")sourcePanel();
 }
@@ -377,22 +379,25 @@ $("chatHistory").onclick=()=>{
 $("quick").innerHTML=[["ruler","修改尺寸","把底座长度改为 140"],["box","添加零件","添加 40×20×8 的长方体"]].map(([i,n,v])=>`<button data-prompt="${v}">${ico(i)}${n}</button>`).join("");
 $("quick").onclick=e=>{const b=e.target.closest("button");if(b){$("prompt").value=b.dataset.prompt;$("prompt").focus()}};
 $("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("composer").requestSubmit()}};
-$("composer").onsubmit=async e=>{
-  e.preventDefault();const message=$("prompt").value.trim();if(!message||state.busy||!bench||!state.model)return;
+$("composer").onsubmit=e=>{e.preventDefault();sendMessage($("prompt").value.trim())};
+async function sendMessage(message,sketches){
+  if(!message||state.busy||!bench||!state.model)return;
+  if(sketches&&!state.onlineAI)throw Error("请先通过模型设置连接 API 模型。");
   const context={selection:state.selection,hit:state.pick,parameter:state.parameter,annotation:state.annotation,history:state.messages.slice(-8).map(m=>({role:m.role,text:m.text}))};
-  state.messages.push({role:"user",text:message,label:state.annotation?"附视图标注":""});renderChat();$("prompt").value="";
+  if(sketches)await tab("model");
+  state.messages.push({role:"user",text:message,label:sketches?sketches.sketches.map(s=>s.name).join("、"):state.annotation?"附视图标注":""});renderChat();if(!sketches)$("prompt").value="";
   saveLocal();
   const model=bench.modelName();
   const finishActivity=showChatActivity(model,state.onlineAI?"正在提交模型请求…":"正在解析本地指令…");
   try{
     await work(async()=>{
       status("正在生成建模计划");
-      const next=await runConstruction({...snapshot(),message,context:bench.context(context),provider:bench.token()},true);
+      const next=await runConstruction({...snapshot(),message,context:{...bench.context(context),...sketches},provider:bench.token()},true);
       if(next.model)await commit({xml:next.xml,files:next.files},{model:next.model,persist:false});
       chatTrace.add("complete",next.model?"已提交工程修改":"已完成回复");
       state.messages.push({role:"assistant",text:next.message,label:model,activity:chatTrace.rows});
     },err=>{
-      if(!$("prompt").value)$("prompt").value=message;
+      if(!sketches&&!$("prompt").value)$("prompt").value=message;
       chatTrace.add("error","执行失败",err.message);
       state.messages.push({role:"assistant",text:"处理失败："+err.message,label:model,activity:chatTrace.rows});
     });
@@ -400,6 +405,7 @@ $("composer").onsubmit=async e=>{
     finishActivity();renderChat();await saveLocal();
   }
 };
+sketchbook({$,send:sendMessage});
 document.addEventListener("keydown",e=>{if(stopPreview){if(e.key==="Escape")stopPreview();return}if(e.key==="Escape"){$("menu").hidden=true;if(!$("dialog").open){setTool("select");if(state.isolated)isolate(null)}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.target.closest("textarea,input")){e.preventDefault();historyMove(e.shiftKey?"redo":"undo")}});
 async function init(){icons();try{
   view=viewport($("render"),$("overlay"),{pick:(h,measure)=>{select(h?.key||null,h);if(h){status(h.kind+" · "+current().name);if(measure)smart()}},context:(e,h)=>{select(h.key,h);partMenu(e)},dimension:editDimension,annotation,travel:setTravel,notice:toast});

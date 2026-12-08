@@ -31,12 +31,21 @@
 </aside>
 <main class="center">
  <div class="tabs" role="tablist">
+ <button class="tab" data-tab="sketch"><i data-lucide="pencil"></i>2D 草图</button>
  <button class="tab active" data-tab="model"><i data-lucide="box"></i>三维视图</button>
  <button class="tab" data-tab="drawing"><i data-lucide="drafting-compass"></i>工程图</button>
  <button class="tab" data-tab="xml"><i data-lucide="code-xml"></i>XML 源码</button>
  <button id="constructionOpen" class="tab" title="在视口逐个查看 XML 特征"><i data-lucide="list-video"></i>构建过程</button>
  <div class="grow"></div><button id="undo" class="icon" title="撤销"><i data-lucide="undo-2"></i></button><button id="redo" class="icon" title="重做"><i data-lucide="redo-2"></i></button>
  </div>
+ <section id="sketchPane" hidden>
+   <form id="sketchForm">
+     <div class="sketch-tools"><select id="sketchList" aria-label="选择草图"></select><input id="sketchName" aria-label="草图名称" maxlength="60" placeholder="草图名称"><button type="button" id="sketchAdd" class="btn">新增草图</button><button type="button" id="sketchUndo" class="btn">撤销笔画</button><button type="button" id="sketchDelete" class="btn">删除草图</button></div>
+     <canvas id="freeSketch" width="800" height="500" aria-label="手绘草图画布"></canvas>
+     <label for="sketchPrompt">建模提示词</label><textarea id="sketchPrompt" required rows="3" placeholder="说明各草图对应的视角或零件，以及尺寸和装配要求"></textarea>
+     <div class="sketch-tools"><button class="btn primary">发送全部草图给 AI</button><span id="sketchStatus" role="status"></span></div>
+   </form>
+ </section>
  <div class="view" id="view">
  <div id="render"></div><svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
  <div class="view-heading"><span class="overline"><em></em> 正交视口</span><h1 id="viewName">轴承支座装配</h1><div id="modelMeta" class="mono">BRG-001 <span>/</span> ASSEMBLY</div></div>

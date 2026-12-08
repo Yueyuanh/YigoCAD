@@ -73,3 +73,9 @@
 .history-list button { display: grid; text-align: left; gap: 4px; padding: 9px; border-bottom: 1px solid #e1e8ef; }
 .history-list b { font-size: 13px; overflow-wrap: anywhere; }
 .history-list small { color: #596d80; }
+#sketchPane { flex: 1; min-height: 0; overflow: auto; background:#f5f8fc; }
+#sketchForm { display:grid; gap:10px; padding:14px; }
+.sketch-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+#sketchForm input,#sketchForm select,#sketchForm textarea { padding:6px 8px; border:1px solid #bccddd; background:white; border-radius:5px; color:inherit; min-width:0; }
+#freeSketch { display:block; width:min(100%,800px); height:auto; border:1px solid #a8bfd2; border-radius:6px; background:white; cursor:crosshair; touch-action:none; }
+#sketchStatus { color:#9b4433; }

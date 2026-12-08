@@ -191,6 +191,9 @@ def inference(*args,**kwargs):
 def semantic_context(context,model):
     context=dict(context)
     picture=context.pop("image",None)
+    if context.get("sketches"):
+        context["sketch_canvas"]={"width":800,"height":500,"origin":"top-left","unit":"pixel"}
+        return context,picture
     a=context.get("annotation")
     if not a:
         return context,None
