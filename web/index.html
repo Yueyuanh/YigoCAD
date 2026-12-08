@@ -34,6 +34,7 @@
  <button class="tab active" data-tab="model"><i data-lucide="box"></i>三维视图</button>
  <button class="tab" data-tab="drawing"><i data-lucide="drafting-compass"></i>工程图</button>
  <button class="tab" data-tab="xml"><i data-lucide="code-xml"></i>XML 源码</button>
+ <button id="constructionOpen" class="tab" title="在视口逐个查看 XML 特征"><i data-lucide="list-video"></i>构建过程</button>
  <div class="grow"></div><button id="undo" class="icon" title="撤销"><i data-lucide="undo-2"></i></button><button id="redo" class="icon" title="重做"><i data-lucide="redo-2"></i></button>
  </div>
  <div class="view" id="view">
@@ -45,6 +46,19 @@
  <div id="sheet" hidden><div class="subbar"><b id="sheetTitle">装配工程图</b><button id="saveDrawing" class="btn">下载 SVG</button></div><img id="drawingImg" alt="当前模型的多视角工程图"></div>
  <div id="source" hidden><div class="subbar"><select id="xmlFile" aria-label="XML 文件"></select><button id="applyXml" class="btn primary">应用并重建</button></div><textarea id="xmlText" spellcheck="false" aria-label="XML 源码"></textarea></div>
  </div>
+ <section id="constructionPanel" hidden aria-label="XML 构建过程">
+   <div class="construction-head"><strong><i data-lucide="list-video"></i>构建过程</strong><span id="constructionCount"></span>
+     <div class="construction-controls">
+       <button id="constructionPrev" title="上一步" aria-label="上一步"><i data-lucide="skip-back"></i></button>
+       <button id="constructionPlay">暂停</button>
+       <button id="constructionNext" title="下一步" aria-label="下一步"><i data-lucide="skip-forward"></i></button>
+       <select id="constructionSpeed" aria-label="播放速度"><option value="1250">慢速</option><option value="700" selected>常速</option><option value="260">快速</option></select>
+       <button id="constructionExit"></button>
+     </div>
+   </div>
+   <div id="constructionTitle" aria-live="polite"></div>
+   <div id="constructionCode" aria-label="已执行的 XML 节点"></div>
+ </section>
  <section class="history"><div class="split horizontal" data-size="history"></div><div class="section-head"><i data-lucide="history"></i><b>建模时间线</b><span class="en">HISTORY</span><div class="grow"></div><button class="ghost" id="play"><i data-lucide="play"></i>回放</button><span id="stepCount" class="counter"></span><button class="icon" data-fold="history" title="折叠或展开时间线"><i data-lucide="chevrons-down"></i></button></div><div id="steps"></div><input id="scrub" type="range" min="0" step="1" aria-label="拖动回退建模历史"></section>
 </main>
 <aside class="right pane"><div class="split vertical" data-size="right"></div><button class="rail" data-fold="right" title="展开意构助手"><i data-lucide="panel-right-open"></i><span>意构助手</span></button><div class="pane-head"><span class="agent-symbol"><i data-lucide="sparkles"></i></span><b>意构助手</b><span class="agent-tag">AI</span><button class="icon push" id="chatReset" title="新建对话"><i data-lucide="square-pen"></i></button><button class="icon" data-fold="right" title="折叠助手"><i data-lucide="panel-right-close"></i></button></div>
@@ -52,11 +66,12 @@
    <article class="msg assistant" id="chatPending" hidden>
      <div class="msg-head"><span class="bot-symbol"><i data-lucide="sparkles"></i></span>意构助手<small id="pendingModel"></small></div>
      <div class="chat-activity"><span class="activity-spinner" aria-hidden="true"></span><span id="pendingPhase" role="status" aria-live="polite"></span><small id="pendingTime" aria-hidden="true"></small></div>
+   <small id="pendingIdle" hidden></small><details id="pendingDetails" class="agent-log" open><summary>执行记录</summary><ol id="pendingLog"></ol></details>
    </article>
  </div>
  <div class="compose-area"><div class="suggestions" id="quick"></div><div id="annotationChip" hidden></div><form id="composer"><textarea id="prompt" rows="2" placeholder="描述模型，或告诉我如何修改…" aria-label="建模指令"></textarea><div class="compose-bar"><button type="button" class="icon" id="attach" title="在视图中标注"><i data-lucide="pencil-ruler"></i></button><button type="button" id="aiMode" title="选择模型">本地指令</button><button class="send" title="发送" aria-label="发送"><i data-lucide="arrow-up"></i></button></div></form></div>
 </aside></div>
-<footer><span><i class="dot"></i><b id="status">正在加载内核</b></span><span class="footer-kernel">SCULTA <i>内核</i></span><div class="grow"></div><span id="footerInfo">单位 mm</span><span class="footbrand">YigoCAD <b>v0.2.1</b></span></footer>
+<footer><span><i class="dot"></i><b id="status">正在加载内核</b></span><span class="footer-kernel">SCULTA <i>内核</i></span><div class="grow"></div><span id="footerInfo">单位 mm</span><span class="footbrand">YigoCAD <b>v0.3.0</b></span></footer>
 <div id="menu" hidden></div><dialog id="dialog"><div class="dialog-head"><b id="dialogTitle"></b><button class="icon" id="closeDialog" title="关闭"><i data-lucide="x"></i></button></div><div id="dialogBody"></div></dialog>
 <input type="file" id="importFile" accept=".xml,.json" multiple hidden><div id="toast" role="status" hidden></div>
 <script type="module" src="/web/app.js"></script></body></html>

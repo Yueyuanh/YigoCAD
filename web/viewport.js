@@ -65,7 +65,34 @@ export function viewport(host,overlay,callbacks){
       item.traverse(n=>{n.geometry?.dispose();n.material?.dispose()});root.remove(item);
     }
   }
-  function show(model, fitView=false){
+  // A newly introduced face plane identifies hole walls, shoulders and bevels,
+  // without tinting an existing flat face when the kernel retriangulates it.
+  function planes(geometry,visit){
+    const pos=geometry.attributes.position,a=V(),b=V(),c=V();
+    for(let i=0;i<pos.count;i+=3){
+      a.fromBufferAttribute(pos,i);b.fromBufferAttribute(pos,i+1).sub(a);c.fromBufferAttribute(pos,i+2).sub(a);
+      const n=b.cross(c).normalize();
+      visit(i,[n.x,n.y,n.z,n.dot(a)].map(v=>Math.round(v*10000)).join(","));
+    }
+  }
+  function tintFeature(geometry,material,previous){
+    const old=new Set(),base=material.color.clone(),accent=new T.Color("#488bd3");
+    if(previous){
+      const obj=loader.parse(previous.obj);
+      for(const child of obj.children){
+        planes(child.geometry,(_,plane)=>old.add(plane));child.geometry.dispose();child.material.dispose();
+      }
+    }
+    const colors=new Float32Array(geometry.attributes.position.count*3);
+    planes(geometry,(i,plane)=>{
+      const color=old.has(plane)?base:accent;
+      for(let j=0;j<3;j++)color.toArray(colors,(i+j)*3);
+    });
+    geometry.setAttribute("color",new T.BufferAttribute(colors,3));material.color.set(0xffffff);material.vertexColors=true;
+  }
+  let preview=false;
+  function show(model, fitView=false,operation=null){
+    preview=!!operation;
     clear();sceneModel=model;
     for(const inst of model.instances){
       const data=model.meshes[inst.key];if(!data)continue;
@@ -73,11 +100,19 @@ export function viewport(host,overlay,callbacks){
       const geom=toCreasedNormals(parsed.children[0].geometry,Math.PI/7);geom.computeBoundingBox();
       const steel=/^#(?:bf|c8)/i.test(inst.color);
       const mat=new T.MeshStandardMaterial({color:inst.color,metalness:steel?.87:.43,roughness:steel?.26:.39});
+      if(operation?.key===inst.key)tintFeature(geom,mat,operation.previous);
       const mesh=new T.Mesh(geom,mat);mesh.userData=inst;mesh.castShadow=true;mesh.receiveShadow=true;
       const edge=new T.LineSegments(new T.EdgesGeometry(geom,27),new T.LineBasicMaterial({color:steel?0x435454:0x1b4947,transparent:true,opacity:steel?.55:.5}));
-      mesh.add(edge);root.add(mesh);mesh.visible=!isolated||mesh.userData.key===isolated;
+      mesh.add(edge);root.add(mesh);mesh.visible=preview||!isolated||mesh.userData.key===isolated;
     }
-    select(selected);if(fitView)fit();schedule();
+    select(preview?null:selected);
+    const outside=preview&&root.children.some(m=>{
+      const b=m.geometry.boundingBox;
+      return [b.min.x,b.max.x].some(x=>[b.min.y,b.max.y].some(y=>[b.min.z,b.max.z].some(z=>{
+        const p=V(x,y,z).project(camera);return Math.abs(p.x)>.97||Math.abs(p.y)>.97;
+      })));
+    });
+    if(fitView||outside)fit();schedule();
   }
   let marker=null;
   function select(key,picked=null){
@@ -154,7 +189,7 @@ export function viewport(host,overlay,callbacks){
       svg("text",{x,y:y+1},g).textContent=text;
       g.addEventListener("pointerdown",e=>e.stopPropagation());g.onclick=()=>callbacks.dimension(key);
     }
-    if(dimensions){
+    if(dimensions&&!preview){
       const base=root.children.find(m=>m.visible && m.userData.features.some(f=>f.kind==="box"));
       if(base){
         const feature=base.userData.features.find(f=>f.kind==="box"&&f.values);
@@ -257,7 +292,7 @@ export function viewport(host,overlay,callbacks){
     activeStroke=null;start=null;schedule();
   });
   canvas.addEventListener("pointerdown",e=>{
-    if(e.button!==0)return;
+    if(e.button!==0||preview)return;
     start=[e.clientX,e.clientY];
     if(tool==="joint"){
       const h=hit(screen(e));if(!h)return;
@@ -304,7 +339,7 @@ export function viewport(host,overlay,callbacks){
       callbacks.pick(pick(e),tool==="measure");
     }start=null;
   });
-  canvas.addEventListener("contextmenu",e=>{e.preventDefault();const h=pick(e);if(h)callbacks.context(e,h)});
+  canvas.addEventListener("contextmenu",e=>{e.preventDefault();if(preview)return;const h=pick(e);if(h)callbacks.context(e,h)});
   function setTool(t){
     tool=t;controls.enabled=t!=="annotate"&&t!=="joint";
     controls.mouseButtons.LEFT=t==="pan"?T.MOUSE.PAN:T.MOUSE.ROTATE;

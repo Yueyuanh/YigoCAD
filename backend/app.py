@@ -1,22 +1,26 @@
 import json
+from dataclasses import asdict
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response, FileResponse
+from fastapi.responses import Response, FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .assistant import assistant
-from .providers import SPEC, environment, validate_provider, get_provider, remember, inference, propose
+from .providers import SPEC, environment, validate_provider, get_provider, remember, inference, propose, proposal_events
 from .engineering import CATALOG, washer, cantilever
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from .progress import activity
+from . import local_profiles
 from .model import compile_model
+from .construction import frames, describe
 
 ROOT = Path(__file__).resolve().parents[1]
-app = FastAPI(title="意构 YigoCAD",version="0.2.1")
+app = FastAPI(title="意构 YigoCAD",version="0.3.0")
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","[::1]","testserver"])
 
 
@@ -115,6 +119,48 @@ def plan(req: Instruction):
     return {"xml":updated,"files":files,"message":message,"steps":len(result["steps"])}
 
 
+def stream(events):
+    def lines():
+        try:
+            for event in events:
+                yield json.dumps(event,ensure_ascii=False,separators=(",",":"))+"\n"
+        except (HTTPException,ValueError,KeyError,ArithmeticError,SyntaxError,ET.ParseError,RecursionError,IndexError) as err:
+            yield json.dumps({"type":"error","message":str(getattr(err,"detail",err))},ensure_ascii=False)+"\n"
+    return StreamingResponse(lines(),media_type="application/x-ndjson",
+                             headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+
+
+@app.post("/api/construction")
+def replay_construction(req: Project):
+    compile(req)
+    def events():
+        yield from frames(req.xml,req.files,geometry)
+        yield {"type":"done"}
+    return stream(events())
+
+
+@app.post("/api/plan/live")
+def live_plan(req: Instruction):
+    model,_=compile(req)
+    provider=get_provider(req.provider)
+    _,previous=describe(req.xml,req.files)
+    def validate(source,files):
+        yield activity("compile","正在校验 XML","解析参数表达式、零件引用与装配关系")
+        compile(Project(xml=source,files=files))
+        yield from frames(source,files,geometry,previous)
+    def events():
+        yield activity("context","已读取当前工程",f"{len(model['instances'])} 个实例 · {len(model['parameters'])} 个驱动参数")
+        if provider:
+            source,message,files=yield from proposal_events(provider,req.xml,req.files,req.message,req.context,model,validate,live=True)
+        else:
+            yield activity("local","正在匹配本地建模指令")
+            source,message,files=assistant(req.xml,req.files,req.message,req.context,model)
+            if source!=req.xml or files!=req.files:
+                yield from validate(source,files)
+        yield {"type":"done","xml":source,"files":files,"message":message}
+    return stream(events())
+
+
 class Connection(BaseModel):
     protocol: str
     base: str = Field(max_length=512)
@@ -122,16 +168,44 @@ class Connection(BaseModel):
     key: str = Field(default="",max_length=4096,repr=False)
     vision: bool = False
     effort: str = Field(default="",max_length=12)
+    persist: bool = False
+    saved: str | None = Field(default=None,max_length=96)
+
+
+def connection_profile(req):
+    values=req.model_dump(exclude={"saved","persist"})
+    if req.saved:
+        previous=local_profiles.load(req.saved)
+        if not values["key"] and previous["base"]==req.base.strip().rstrip("/") and previous["protocol"]==req.protocol:
+            values["key"]=previous["key"]
+    try:
+        return validate_provider(**values)
+    except ValueError as err:
+        raise HTTPException(422,str(err)) from err
 
 
 @app.post("/api/connect")
 def connect(req: Connection):
-    try:
-        profile=validate_provider(**req.model_dump())
-    except ValueError as err:
-        raise HTTPException(422,str(err)) from err
+    profile=connection_profile(req)
     inference(profile,"You are testing an API connection. Reply with OK.","Reply OK.",probe=True)
-    return {"token":remember(profile),"model":profile.model,"vision":profile.vision}
+    token=local_profiles.save(asdict(profile),req.saved) if req.persist else remember(profile)
+    return {"token":token,"model":profile.model,"vision":profile.vision}
+
+
+@app.post("/api/profiles/save")
+def save_profile(req: Connection):
+    profile=connection_profile(req)
+    return {"token":local_profiles.save(asdict(profile),req.saved)}
+
+
+class SavedProfile(BaseModel):
+    saved: str = Field(max_length=96)
+
+
+@app.post("/api/profiles/forget")
+def forget_profile(req: SavedProfile):
+    local_profiles.forget(req.saved)
+    return {"ok":True}
 
 
 @app.get("/api/engineering")

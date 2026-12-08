@@ -73,7 +73,7 @@ def indexed(nodes):
     return items
 
 
-def compile_model(source, files, stage=None):
+def compile_model(source, files, stage=None, trace=None):
     root = resolve(source, files)
     params = indexed(root.findall("parameters/param"))
     parts = indexed(root.findall("parts/part"))
@@ -118,7 +118,10 @@ def compile_model(source, files, stage=None):
         if any(k not in params for k in dims):
             raise ValueError("零件引用了未定义尺寸")
         features, live = [], False
+        offsets=[]
         for f in part:
+            if trace is not None:
+                offsets.append(len(code))
             s = int(f.get("step","1"))
             if not 1 <= s <= len(steps):
                 raise ValueError("特征步骤无效")
@@ -186,9 +189,26 @@ def compile_model(source, files, stage=None):
                 else:
                     code.extend(["_tool = " + primitive, f"{key} = {key} | {op}(_tool)"])
                 live = True
+        end=len(code)
         if live:
             for rotation, location in reversed(transforms):
                 code.append(f"{key} = {key} | rot"+vec(rotation)+" | move"+vec(location))
+        if trace is not None:
+            cuts=offsets+[end]
+            earlier=[]
+            for index,f in enumerate(part):
+                step=int(f.get("step","1"))
+                chunk=(index,code[cuts[index]:cuts[index+1]])
+                if step<start:
+                    earlier.append(chunk)
+                else:
+                    trace.append(dict(key=key,stage=step,name=f.get("name",f.tag),kind=f.get("op",f.tag),
+                                      xml=ET.tostring(f,encoding="unicode").strip(),chunks=[chunk],pose=code[end:],
+                                      order=(len(instances),index),part=inst.get("name",part.get("name",ref)),ref=ref))
+            if earlier:
+                trace.append(dict(key=key,stage=start,name="装入"+inst.get("name",part.get("name",ref)),kind="instance",
+                                  xml=ET.tostring(inst,encoding="unicode").strip(),chunks=earlier,pose=code[end:],
+                                  order=(len(instances),-1),part=inst.get("name",part.get("name",ref)),ref=ref))
         instances.append({"key":key,"ref":ref,"path":path,"name":inst.get("name",part.get("name",ref)),"groups":groups,
                           "color":part.get("color","#62a29b"),"dims":dims,"features":features,"live":live,
                           "transforms":transforms,"joint":inst.get("joint","fixed"),"axis":axis(inst),"travel":val(inst,"travel")})

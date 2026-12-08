@@ -16,8 +16,10 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
+from . import local_profiles
 from .engineering import CATALOG, washer
 from .model import xml
+from .progress import activity, model_stream, plan_event, public_summaries, responses_text
 
 SPEC=(Path(__file__).resolve().parents[1]/"AGENT-SPEC.md").read_text(encoding="utf-8-sig")
 sessions={}
@@ -76,6 +78,8 @@ def get_provider(token):
         return None
     if not token or token=="environment":
         return environment()
+    if token.startswith("saved_"):
+        return validate_provider(**local_profiles.load(token))
     with lock:
         expires,provider=sessions.get(token,(0,None))
         if expires<time.monotonic():
@@ -89,43 +93,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def responses_text(data):
-    if data.get("status") in ("failed","cancelled","incomplete"):
-        raise HTTPException(502,"Responses 生成未完成，请检查模型状态或输出额度")
-    return "".join(part["text"] for item in data["output"] if item.get("type")=="message"
-                   for part in item.get("content",[]) if part.get("type")=="output_text")
-
-
-def stream_text(response):
-    fields=[]
-    chunks=[]
-    received=0
-    for raw in response:
-        received+=len(raw)
-        if received>16_000_000:
-            raise HTTPException(502,"Responses 数据流超出大小限制")
-        line=raw.decode("utf-8").rstrip("\r\n")
-        if line.startswith("data:"):
-            fields.append(line[5:].lstrip(" "))
-        if line or not fields:
-            continue
-        payload="\n".join(fields)
-        fields.clear()
-        if payload=="[DONE]":
-            break
-        event=json.loads(payload)
-        kind=event.get("type")
-        if kind=="response.output_text.delta":
-            chunks.append(event["delta"])
-        elif kind=="response.completed":
-            return responses_text(event["response"]) if event["response"].get("output") else "".join(chunks)
-        elif kind in ("error","response.failed","response.incomplete"):
-            raise HTTPException(502,"Responses 服务返回失败或未完成事件，请核对模型及额度")
-    raise HTTPException(502,"Responses 流在完成事件之前结束，请重试")
-
-
-def inference(provider,system,text,image=None,probe=False):
-    headers={"Content-Type":"application/json","User-Agent":"YigoCAD/0.2.1"}
+def inference_events(provider,system,text,image=None,probe=False,live=False,summary=True,streaming=True):
+    headers={"Content-Type":"application/json","User-Agent":"YigoCAD/0.3.0"}
     binary=None
     if image and provider.vision:
         prefix="data:image/jpeg;base64,"
@@ -159,24 +128,45 @@ def inference(provider,system,text,image=None,probe=False):
             headers["Authorization"]="Bearer "+provider.key
         content=[{"type":"text","text":text},{"type":"image_url","image_url":{"url":image}}] if binary else text
         body={"model":provider.model,"messages":[{"role":"system","content":system},{"role":"user","content":content}]}
+    if live and streaming and provider.protocol!="responses":
+        body["stream"]=True
+        headers["Accept"]="text/event-stream, application/json"
+    if live and summary and provider.protocol=="responses":
+        body.setdefault("reasoning",{})["summary"]="auto"
+    if live:
+        yield activity("request","正在请求模型",provider.model+" · 等待服务商响应")
     req=urllib.request.Request(endpoint,data=json.dumps(body).encode(),headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect).open(req,timeout=100) as res:
-            if provider.protocol=="responses" and res.headers.get_content_type()=="text/event-stream":
-                answer=stream_text(res)
+            if live:
+                yield activity("connected","服务商连接已建立","等待模型输出")
+            if res.headers.get_content_type()=="text/event-stream":
+                answer=yield from model_stream(res,provider.protocol)
             else:
                 data=json.loads(res.read(3000000))
                 if provider.protocol=="anthropic":
                     answer="".join(v["text"] for v in data["content"] if v.get("type")=="text")
                 elif provider.protocol=="responses":
+                    yield from public_summaries(data)
                     answer=responses_text(data)
                 else:
                     answer=data["choices"][0]["message"]["content"]
         if not isinstance(answer,str) or not answer.strip():
             raise ValueError()
+        if live:
+            yield activity("received","已接收完整回复",f"{len(answer)} 个输出字符")
         return answer.strip()
     except urllib.error.HTTPError as err:
-        err.close()
+        try:
+            upstream=err.read(8192).decode("utf-8",errors="replace").lower() if live and err.code in (400,422) else ""
+        finally:
+            err.close()
+        if live and summary and provider.protocol=="responses" and "summary" in upstream:
+            yield activity("summary-unavailable","服务商未接受摘要选项","正在使用建模事件继续")
+            return (yield from inference_events(provider,system,text,image,probe,live,False,streaming))
+        if live and streaming and provider.protocol!="responses" and "stream" in upstream:
+            yield activity("batch","服务商未接受流式输出","等待完整方案")
+            return (yield from inference_events(provider,system,text,image,probe,live,summary,False))
         desc={401:"请检查此服务的密钥是否有效",403:"服务拒绝访问，请核对模型授权与服务商访问策略",
               404:"模型或服务路径不存在",429:"配额或请求频率受限"}.get(err.code,"请求被服务拒绝")
         if err.code==403 and err.headers.get_content_type()=="text/html":
@@ -186,6 +176,15 @@ def inference(provider,system,text,image=None,probe=False):
         raise HTTPException(502,"模型服务未响应，请检查地址、网络和服务状态") from err
     except (ValueError,KeyError,IndexError,TypeError) as err:
         raise HTTPException(502,"模型未返回文本，请核对所选协议和模型 ID") from err
+
+
+def inference(*args,**kwargs):
+    events=inference_events(*args,**kwargs)
+    while True:
+        try:
+            next(events)
+        except StopIteration as done:
+            return done.value
 
 
 def semantic_context(context,model):
@@ -270,25 +269,37 @@ def apply_answer(answer,source,files):
     return source,data["message"],files
 
 
-def propose(provider,source,files,message,context,model,validate):
+def proposal_events(provider,source,files,message,context,model,validate,live=False):
     semantics,image=semantic_context(context,model)
     payload=dict(instruction=message,context=semantics,project_xml=source,files=files,catalog=CATALOG)
     used_text_fallback=False
     for attempt in range(2):
         prompt=json.dumps(payload,ensure_ascii=False)
         try:
-            reply=inference(provider,SPEC,prompt,image)
+            if live:
+                reply=yield from inference_events(provider,SPEC,prompt,image,live=True)
+            else:
+                reply=inference(provider,SPEC,prompt,image)
         except HTTPException as err:
             rejected_image=any(f"HTTP {status} " in str(err.detail) for status in (400,415,422))
             if not (image and provider.vision and rejected_image):
                 raise
             image=None
             used_text_fallback=True
-            reply=inference(provider,SPEC,prompt)
+            if live:
+                yield activity("annotation","改用标注几何文本")
+                reply=yield from inference_events(provider,SPEC,prompt,live=True)
+            else:
+                reply=inference(provider,SPEC,prompt)
         try:
             candidate,explanation,updated=apply_answer(reply,source,files)
+            if live:
+                plan=plan_event(reply[:4096])
+                if plan:
+                    yield plan
+                yield activity("decision","已解析模型方案",("待几何校验 · " if candidate!=source or updated!=files else "")+explanation[:500])
             if candidate!=source or updated!=files:
-                validate(candidate,updated)
+                yield from validate(candidate,updated) or ()
             if used_text_fallback:
                 explanation+="（本次标注已使用几何文本处理。）"
             return candidate,explanation,updated
@@ -296,5 +307,14 @@ def propose(provider,source,files,message,context,model,validate):
             reason=str(getattr(err,"detail",err))[:900]
             if attempt:
                 raise HTTPException(422,"Agent 计划未通过校验 · "+reason) from err
+            yield {"type":"retry","message":"方案校验未通过，正在修正。"}
             payload["validation_error"]=reason
             payload["previous_response"]=reply[:20000]
+
+def propose(*args):
+    events=proposal_events(*args)
+    while True:
+        try:
+            next(events)
+        except StopIteration as done:
+            return done.value

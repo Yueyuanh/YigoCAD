@@ -1,3 +1,4 @@
+import {constructionPlayer,constructionStream} from './construction.js';
 import {mountWorkbench} from "./workbench.js";
 import {viewport} from "./viewport.js";
 const $=id=>document.getElementById(id);
@@ -61,7 +62,7 @@ function tree(){
     for(const i of node.items){
       const open=state.partOpen.has(i.key);
       html+=`<div class="tree-wrap"><button class="fold" data-foldpart="${i.key}" title="展开特征">${ico(open?"chevron-down":"chevron-right")}</button><button class="tree-row ${state.selection===i.key?"sel":""} ${i.live?"":"missing"}" data-part="${i.key}">${ico("box","particon")}${esc(i.name)}<i class="state-dot"></i></button></div>`;
-      if(open)html+='<div class="tree-branch">'+i.features.map(f=>`<button class="tree-row" data-feature="${f.step}">${ico("spline","featureicon")}${esc(f.name)}</button>`).join("")+'</div>';
+      if(open)html+='<div class="tree-branch">'+i.features.map((f,j)=>`<button class="tree-row" data-owner="${i.key}" data-ordinal="${j}" data-feature="${f.step}">${ico("spline","featureicon")}${esc(f.name)}</button>`).join("")+'</div>';
     }
     for(const [id,b] of node.kids){
       html+=`<button class="tree-row" data-group="${id}">${ico(state.fold.has(id)?"chevron-right":"chevron-down","chev")}${ico("boxes","groupicon")}${esc(b.name)}</button>`;
@@ -95,12 +96,74 @@ async function stageAt(s,token){const result=await request("build",{...snapshot(
 async function goStage(s){if(state.busy)return;stop();const token=state.run;try{await stageAt(s,token)}catch(e){toast(e.message)}}
 $("steps").onclick=e=>{const b=e.target.closest("[data-stage]");if(b)goStage(+b.dataset.stage)};
 $("scrub").oninput=e=>goStage(+e.target.value);
-async function replay(from=0){
-  if(state.busy)return;stop();state.playing=true;const token=state.run;timeline();
-  try{for(let s=from;s<=state.model.steps.length&&state.run===token;s++){await stageAt(s,token);await new Promise(r=>setTimeout(r,540))}}catch(e){toast(e.message)}
-  if(token===state.run)stop();
+let stopPreview=null,chatTrace=null;
+async function runConstruction(body,live,path=live?"plan/live":"construction"){
+  const original=state.model,oldOpen=state.partOpen,oldTool=state.tool;
+  const controller=new AbortController();
+  const panels=document.querySelectorAll(".workspace>.left,.tabs,.history,.compose-area,.top,.ribbon,#chatReset");
+  let player=null,locked=false;
+  function phase(text){
+    status(text);
+    if(live&&path==="plan/live")$("pendingPhase").textContent=text;
+  }
+  function show(model,feature,previous,fit){
+    state.model=model;
+    if(feature)state.partOpen.add(feature.key);
+    tree();parameters();timeline();
+    if(feature){
+      const key=CSS.escape(feature.key);
+      const row=$("tree").querySelector('[data-owner="'+key+'"][data-ordinal="'+feature.ordinal+'"]')||
+                $("tree").querySelector('[data-part="'+key+'"]');
+      row?.classList.add("building-feature");
+      if(path==="plan/live")chatTrace?.add("feature-"+feature.key+"-"+feature.ordinal,feature.name,
+        feature.part+" · 已重建，网格已送入视口");
+    }
+    $("viewName").textContent=model.name;
+    $("footerInfo").textContent=Object.keys(model.meshes).length+" 个可见实例 · 单位 mm";
+    view.show(model,fit,{key:feature?.key,previous});
+  }
+  try{
+    for await(const event of constructionStream(path,body,controller.signal,()=>bench.expired())){
+      if(controller.signal.aborted)break;
+      if(event.type==="error")throw Error(event.message);
+      if(event.type==="activity"){
+        chatTrace?.add(event.key,event.title,event.detail);
+        phase(event.title);
+      }else if(event.type==="retry"){
+        chatTrace?.retry(event.message);
+        player?.dispose();player=null;state.model=original;refresh();phase(event.message);
+      }else if(event.type==="begin"){
+        if(!locked){
+          locked=true;await tab("model");setTool("select");
+          state.partOpen=new Set(oldOpen);panels.forEach(p=>p.inert=true);
+        }
+        player=constructionPlayer({live,show,onPhase:phase,onExit:()=>controller.abort()});
+        stopPreview=()=>$("constructionExit").click();
+        player.begin(event);
+      }else if(event.type==="feature"){
+        await player.feature(event);
+      }else if(event.type==="done"){
+        const model=player?.finalModel();
+        player?.complete();
+        if(player&&!live)await player.exited;
+        if(player&&live)await new Promise(r=>setTimeout(r,450));
+        return {...event,model};
+      }
+    }
+    if(!controller.signal.aborted)throw Error("构建连接中断，未收到完成事件");
+  }catch(error){
+    if(!controller.signal.aborted)throw error;
+  }finally{
+    player?.dispose();stopPreview=null;
+    if(locked){
+      panels.forEach(p=>p.inert=false);state.model=original;state.partOpen=oldOpen;
+      refresh();view.select(state.selection);setTool(oldTool);
+    }
+  }
 }
-$("play").onclick=()=>state.playing?stop():replay(state.model.stage===state.model.steps.length?0:state.model.stage);
+const replay=()=>work(()=>runConstruction(snapshot(),false));
+$("play").onclick=replay;
+$("constructionOpen").onclick=replay;
 function modal(title,body){$("dialogBody").onclick=null;$("dialogTitle").textContent=title;$("dialogBody").innerHTML=body;if(!$("dialog").open)$("dialog").showModal();icons()}
 $("closeDialog").onclick=()=>$("dialog").close();
 $("dialog").addEventListener("click",e=>{if(e.target===$("dialog"))$("dialog").close()});
@@ -174,7 +237,7 @@ async function tab(t){
   state.tab=t;document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));$("sheet").hidden=t!=="drawing";$("source").hidden=t!=="xml";
   if(t==="drawing")await loadDrawing();if(t==="xml")sourcePanel();
 }
-document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+document.querySelectorAll(".tab[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 async function loadDrawing(){const version=++drawingVersion;const i=selectedIsolated();
   $("sheetTitle").textContent=(i?.name||state.model.name)+" · 工程图";
   $("drawingImg").removeAttribute("src");
@@ -182,7 +245,16 @@ async function loadDrawing(){const version=++drawingVersion;const i=selectedIsol
   try{const blob=await request("export",{...snapshot(),stage:state.model.stage,format:"svg",part:state.isolated},true);if(version!==drawingVersion)return;if(drawingURL)URL.revokeObjectURL(drawingURL);drawingURL=URL.createObjectURL(blob);$("drawingImg").src=drawingURL}catch(e){toast(e.message)}
 }
 function sourcePanel(){const last=$("xmlFile").value;$("xmlFile").innerHTML='<option value="">主工程 XML</option>'+Object.keys(state.files).map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join("");$("xmlFile").value=last in state.files?last:"";$("xmlFile").onchange=()=>$("xmlText").value=state.files[$("xmlFile").value]??state.xml;$("xmlFile").onchange()}
-$("applyXml").onclick=()=>work(async()=>{const n=snapshot(),k=$("xmlFile").value;if(k)n.files[k]=$("xmlText").value;else n.xml=$("xmlText").value;await commit(n);toast("XML 已重建")});
+$("applyXml").onclick=()=>work(async()=>{
+  const draft=snapshot(),file=$("xmlFile").value,source=$("xmlText").value;
+  if(file)draft.files[file]=source;else draft.xml=source;
+  try{
+    const result=await runConstruction(draft,true,"construction");
+    await commit(draft,{model:result.model});toast("XML 已重建");
+  }catch(error){
+    await tab("xml");$("xmlFile").value=file;$("xmlText").value=source;throw error;
+  }
+});
 function download(blob,name){const a=document.createElement("a");const url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 async function exportAs(fmt){try{const part=state.isolated,blob=await request("export",{...snapshot(),stage:state.model.stage,format:fmt,part},true);download(blob,(selectedIsolated()?.name||state.model.name)+"."+fmt);toast("已生成 "+fmt.toUpperCase()+" 文件")}catch(e){toast(e.message)}}
 $("saveDrawing").onclick=()=>exportAs("svg");
@@ -199,12 +271,38 @@ $("importFile").onchange=async e=>{try{const files=[...e.target.files];if(!files
 async function historyMove(dir){const a=state[dir],b=state[dir==="undo"?"redo":"undo"];if(!a.length)return;
   await work(async()=>{const prior=snapshot();await commit(a.at(-1),{undo:false});b.push(prior);a.pop();refresh()})}
 $("undo").onclick=()=>historyMove("undo");$("redo").onclick=()=>historyMove("redo");
+function activityHistory(rows){
+  if(!Array.isArray(rows)||!rows.length)return "";
+  const items=rows.map(r=>`<li><time>${esc(r.seconds)} s</time><span><b>${esc(r.title)}</b>${r.detail?`<small>${esc(r.detail)}</small>`:""}</span></li>`).join("");
+  return `<details class="agent-log"><summary>执行记录 · ${rows.length} 项</summary><ol>${items}</ol></details>`;
+}
 function renderChat(){
-  $("messages").innerHTML=state.messages.map(m=>`<article class="msg ${m.role}"><div class="msg-head"><span class="${m.role==="user"?"user":"bot"}-symbol">${ico(m.role==="user"?"user-round":"sparkles")}</span>${m.role==="user"?"你":"意构助手"}<small>${esc(m.label||"")}</small></div><div class="bubble">${esc(m.text)}</div>${m.features?`<div class="build-card"><div class="card-title">${ico("circle-check")}<b>装配构建完成</b></div>${m.features.map(f=>`<div class="checkrow">${ico("check")}${esc(f)}</div>`).join("")}<div class="card-foot"><span>${esc(m.id)}.xml</span><span>${m.count} 个实例</span></div></div>`:""}</article>`).join("");icons();$("chat").scrollTop=$("chat").scrollHeight;
+  $("messages").innerHTML=state.messages.map(m=>`<article class="msg ${m.role}"><div class="msg-head"><span class="${m.role==="user"?"user":"bot"}-symbol">${ico(m.role==="user"?"user-round":"sparkles")}</span>${m.role==="user"?"你":"意构助手"}<small>${esc(m.label||"")}</small></div><div class="bubble">${esc(m.text)}</div>${m.features?`<div class="build-card"><div class="card-title">${ico("circle-check")}<b>装配构建完成</b></div>${m.features.map(f=>`<div class="checkrow">${ico("check")}${esc(f)}</div>`).join("")}<div class="card-foot"><span>${esc(m.id)}.xml</span><span>${m.count} 个实例</span></div></div>`:""}${activityHistory(m.activity)}</article>`).join("");icons();$("chat").scrollTop=$("chat").scrollHeight;
 }
 function showChatActivity(model,phase){
   const started=performance.now();
   const send=$("composer").querySelector(".send");
+  const rows=[],nodes=new Map(),list=$("pendingLog");
+  let attempt=0,lastSignal=started;
+  list.replaceChildren();$("pendingDetails").open=true;
+  function add(key,title,detail=""){
+    const id=attempt+":"+key,chat=$("chat");
+    const pinned=chat.scrollHeight-chat.scrollTop-chat.clientHeight<36;
+    lastSignal=performance.now();
+    let item=nodes.get(id);
+    if(!item){
+      const node=document.createElement("li"),time=document.createElement("time"),body=document.createElement("span");
+      const heading=document.createElement("b"),description=document.createElement("small");
+      body.append(heading,description);node.append(time,body);list.append(node);
+      const record={seconds:Math.floor((lastSignal-started)/1000),title,detail};
+      rows.push(record);item={node,time,heading,description,record};nodes.set(id,item);
+    }
+    item.record.title=title;item.record.detail=detail;item.time.textContent=item.record.seconds+" s";
+    item.heading.textContent=title;item.description.textContent=detail;item.description.hidden=!detail;
+    if(pinned)chat.scrollTop=chat.scrollHeight;
+  }
+  chatTrace={add,rows,retry(message){add("retry","方案需要修正",message);attempt++}};
+  add("submitted","已提交建模请求",model);
   $("pendingModel").textContent=model;
   $("pendingTime").textContent="0 秒";
   $("chatPending").hidden=false;
@@ -213,10 +311,15 @@ function showChatActivity(model,phase){
   send.disabled=true;
   $("chatReset").disabled=true;
   const timer=setInterval(()=>{
-    $("pendingTime").textContent=Math.floor((performance.now()-started)/1000)+" 秒";
+    const elapsed=Math.floor((performance.now()-started)/1000);
+    const idle=Math.floor((performance.now()-lastSignal)/1000);
+    $("pendingTime").textContent=elapsed+" 秒";
+    $("pendingIdle").hidden=idle<8;
+    $("pendingIdle").textContent=idle>=8?"距上次进度更新 "+idle+" 秒":"";
+
   },1000);
   return ()=>{
-    clearInterval(timer);
+    clearInterval(timer);$("pendingIdle").hidden=true;chatTrace=null;
     $("chatPending").hidden=true;
     send.disabled=false;
     $("chatReset").disabled=false;
@@ -229,41 +332,27 @@ $("quick").onclick=e=>{const b=e.target.closest("button");if(b){$("prompt").valu
 $("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("composer").requestSubmit()}};
 $("composer").onsubmit=async e=>{
   e.preventDefault();const message=$("prompt").value.trim();if(!message||state.busy||!bench||!state.model)return;
-  const before=state.model.steps.length,context={selection:state.selection,hit:state.pick,parameter:state.parameter,annotation:state.annotation,history:state.messages.slice(-8).map(m=>({role:m.role,text:m.text}))};
+  const context={selection:state.selection,hit:state.pick,parameter:state.parameter,annotation:state.annotation,history:state.messages.slice(-8).map(m=>({role:m.role,text:m.text}))};
   state.messages.push({role:"user",text:message,label:state.annotation?"附视图标注":""});renderChat();$("prompt").value="";
   const model=bench.modelName();
-  const finishActivity=showChatActivity(model,state.onlineAI?"正在思考，等待建模方案…":"正在解析本地指令…");
+  const finishActivity=showChatActivity(model,state.onlineAI?"正在提交模型请求…":"正在解析本地指令…");
   try{
-    await work(async()=>{status("正在生成建模计划");const next=await request("plan",{...snapshot(),message,context:bench.context(context),provider:bench.token()});
-      const changed=next.xml!==state.xml||JSON.stringify(next.files)!==JSON.stringify(state.files);
-      if(changed){
-        const original=state.model, first=next.steps>before?before+1:1;
-        const editPanels=document.querySelectorAll(".workspace>.left,.workspace>.center,.compose-area,.top,.ribbon");
-        editPanels.forEach(panel=>panel.inert=true);
-        const draft={xml:next.xml,files:next.files};let frame;
-        try{
-          await tab("model");
-          for(let s=first;s<=next.steps;s++){
-            const progress="正在构建特征 "+s+" / "+next.steps;
-            $("pendingPhase").textContent=progress;
-            status(progress);
-            frame=await request("build",{...draft,stage:s});state.model=frame;refresh(s===next.steps&&next.steps>before);
-            if(s<next.steps)await new Promise(r=>setTimeout(r,230));
-          }
-          await commit(draft,{model:frame});
-        }catch(err){state.model=original;refresh();throw err}
-        finally{editPanels.forEach(panel=>panel.inert=false)}
-      }
-      state.messages.push({role:"assistant",text:next.message,label:model});
+    await work(async()=>{
+      status("正在生成建模计划");
+      const next=await runConstruction({...snapshot(),message,context:bench.context(context),provider:bench.token()},true);
+      if(next.model)await commit({xml:next.xml,files:next.files},{model:next.model});
+      chatTrace.add("complete",next.model?"已提交工程修改":"已完成回复");
+      state.messages.push({role:"assistant",text:next.message,label:model,activity:chatTrace.rows});
     },err=>{
       if(!$("prompt").value)$("prompt").value=message;
-      state.messages.push({role:"assistant",text:"处理失败："+err.message,label:model});
+      chatTrace.add("error","执行失败",err.message);
+      state.messages.push({role:"assistant",text:"处理失败："+err.message,label:model,activity:chatTrace.rows});
     });
   }finally{
     finishActivity();renderChat();saveLocal();
   }
 };
-document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("menu").hidden=true;if(!$("dialog").open){setTool("select");if(state.isolated)isolate(null)}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.target.closest("textarea,input")){e.preventDefault();historyMove(e.shiftKey?"redo":"undo")}});
+document.addEventListener("keydown",e=>{if(stopPreview){if(e.key==="Escape")stopPreview();return}if(e.key==="Escape"){$("menu").hidden=true;if(!$("dialog").open){setTool("select");if(state.isolated)isolate(null)}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.target.closest("textarea,input")){e.preventDefault();historyMove(e.shiftKey?"redo":"undo")}});
 async function init(){icons();try{
   view=viewport($("render"),$("overlay"),{pick:(h,measure)=>{select(h?.key||null,h);if(h){status(h.kind+" · "+current().name);if(measure)smart()}},context:(e,h)=>{select(h.key,h);partMenu(e)},dimension:editDimension,annotation,travel:setTravel,notice:toast});
   toolbar();example=await request("example");state.onlineAI=example.ai;$("aiMode").textContent=example.ai?"AI 模型已连接":"本地指令";

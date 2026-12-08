@@ -57,6 +57,8 @@ export function mountWorkbench(api){
   document.querySelectorAll("[data-command]").forEach(b=>b.onclick=()=>{tab("model");setTool(b.dataset.command)});
   const profileKey="yigocad.profiles.v2",sessionKey="yigocad.connections.v2",choiceKey="yigocad.activeModel.v2";
   let profiles=storage(localStorage,profileKey,{}),sessions=storage(sessionStorage,sessionKey,{});
+  const savedKey="yigocad.savedModels.v1";
+  let saved=storage(localStorage,savedKey,{});
   let active=storage(localStorage,choiceKey,environment.ai?"environment":"local");
   if(active==="environment"&&!environment.ai||!["local","environment"].includes(active)&&!profiles[active])active="local";
   let catalog;
@@ -77,10 +79,10 @@ export function mountWorkbench(api){
       <label class="field">模型 ID<input id="modelID" placeholder="服务商提供的准确模型 ID" maxlength="160"></label>
       <label class="field" id="effortField">推理强度<select id="effort"><option value="">服务商默认</option><option>low</option><option>medium</option><option>high</option></select></label>
       <p class="note" id="endpointPreview"></p>
-      <label class="field">API Key<input id="modelKey" type="password" autocomplete="off" placeholder="仅保存在后端会话内存"></label>
+      <label class="field">API Key<input id="modelKey" type="password" autocomplete="off"></label>
       <label class="field">支持图像输入<input id="vision" type="checkbox"></label></div>
       <p class="note" id="profileHelp"></p><p class="error-text" id="profileResult" role="status"></p>
-      <div class="dialog-actions"><button type="button" class="btn" id="saveProfile">保存配置</button><button class="btn primary" id="connectProfile">使用配置</button></div>
+      <div class="dialog-actions"><button type="button" class="btn" id="forgetProfile">移除本机配置</button><button type="button" class="btn" id="saveProfile">保存到本机</button><button class="btn primary" id="connectProfile">使用配置</button></div>
       <p class="note"><a class="rule-link" href="/api/spec" target="_blank" rel="noopener">查看 Agent 建模规范 ↗</a></p></form>`);
     const choice=$("profileChoice"),fields=$("providerFields");
     choice.value=openID;
@@ -95,13 +97,15 @@ export function mountWorkbench(api){
     function fill(){
       const id=choice.value,entry=profiles[id]||(id==="new"?suggested:null);fields.hidden=!manual(id);$("saveProfile").hidden=fields.hidden;
       $("profileResult").textContent="";$("modelKey").value="";
+      $("modelKey").placeholder=saved[id]?"已保存在本机，留空沿用":"输入一次，保存到本机";
+      $("forgetProfile").hidden=!profiles[id];
       if(!fields.hidden){
         $("preset").value=entry?.preset||(id==="new"&&suggested?suggested.label:"OpenAI");$("profileLabel").value=entry?.label||"";
         $("modelID").value=entry?.model||"";$("vision").checked=!!entry?.vision;
         $("protocol").value=entry?.protocol||available[$("preset").value][0];$("baseURL").value=entry?.base||available[$("preset").value][1];
       }
       $("effort").value=entry?.effort||"";endpointPreview();
-      $("connectProfile").textContent=fields.hidden?"使用配置":sessions[id]?"使用此模型":"测试连接并使用";
+      $("connectProfile").textContent=fields.hidden?"使用配置":sessions[id]&&saved[id]===sessions[id]?"使用此模型":"测试连接并使用";
       $("profileHelp").textContent=fields.hidden?(id==="local"?"使用内置中文指令。":"使用服务端环境变量中配置的模型。"):"连接测试会向该模型发送一条简短请求。标注始终提供几何文本；启用图像输入后会附上标注视图。";
     }
     choice.onchange=fill;fill();
@@ -113,20 +117,37 @@ export function mountWorkbench(api){
     function profile(){const model=$("modelID").value.trim(),base=$("baseURL").value.trim();if(!model||!base)throw Error("需要填写模型 ID 和基础地址");
       return {label:$("profileLabel").value.trim()||$("preset").value,preset:$("preset").value,protocol:$("protocol").value,base,model,vision:$("vision").checked,...($("protocol").value==="responses"?{effort:$("effort").value}:{})}}
     function save(id,p){profiles[id]=p;write(localStorage,profileKey,profiles)}
-    $("saveProfile").onclick=()=>{try{
-      const p=profile(),id=choice.value==="new"?crypto.randomUUID():choice.value;
-      if(JSON.stringify(p)!==JSON.stringify(profiles[id]))delete sessions[id];
-      write(sessionStorage,sessionKey,sessions);save(id,p);settings(id);$("profileResult").textContent="已保存配置。连接时请输入密钥。";
-    }catch(e){$("profileResult").textContent=e.message}};
+    function storeHandle(id,p,token,tested=false){
+      saved[id]=token;write(localStorage,savedKey,saved);
+      if(tested)sessions[id]=token;else delete sessions[id];
+      write(sessionStorage,sessionKey,sessions);save(id,p);
+    }
+    $("saveProfile").onclick=async()=>{
+      const form=$("providerForm");form.inert=true;
+      try{
+        const p=profile(),id=choice.value==="new"?crypto.randomUUID():choice.value;
+        const result=await request("profiles/save",{...p,key:$("modelKey").value,saved:saved[id]});
+        storeHandle(id,p,result.token);settings(id);$("profileResult").textContent="配置已保存到本机。";
+      }catch(e){$("profileResult").textContent=e.message}finally{form.inert=false}
+    };
+    $("forgetProfile").onclick=async()=>{
+      const id=choice.value,form=$("providerForm");form.inert=true;
+      try{
+        if(saved[id])await request("profiles/forget",{saved:saved[id]});
+        delete saved[id];delete profiles[id];delete sessions[id];
+        write(localStorage,savedKey,saved);write(localStorage,profileKey,profiles);write(sessionStorage,sessionKey,sessions);
+        if(active===id)activate("local");settings(active);$("profileResult").textContent="本机配置已移除。";
+      }catch(e){$("profileResult").textContent=e.message}finally{form.inert=false}
+    };
     $("providerForm").onsubmit=async e=>{
       e.preventDefault();let id=choice.value;
       if(!manual(id)){activate(id);$("dialog").close();return}
       const form=$("providerForm"),feedback=$("profileResult");form.inert=true;
       try{
-        const p=profile(),key=$("modelKey").value;const existing=sessions[id];
-        if(!existing||JSON.stringify(profiles[id])!==JSON.stringify(p)||key){
-          feedback.textContent="正在请求模型…";const result=await request("connect",{...p,key});
-          if(id==="new")id=crypto.randomUUID();sessions[id]=result.token;write(sessionStorage,sessionKey,sessions);
+        const p=profile(),key=$("modelKey").value;
+        if(!saved[id]||sessions[id]!==saved[id]||JSON.stringify(profiles[id])!==JSON.stringify(p)||key){
+          feedback.textContent="正在请求模型…";const result=await request("connect",{...p,key,persist:true,saved:saved[id]});
+          if(id==="new")id=crypto.randomUUID();storeHandle(id,p,result.token,true);
         }
         save(id,p);activate(id);$("dialog").close();toast("已使用 "+p.model);
       }catch(err){feedback.textContent=err.message}finally{form.inert=false}
@@ -169,9 +190,10 @@ export function mountWorkbench(api){
   $("simulationBtn").onclick=()=>simulation().catch(e=>toast(e.message));
   return {modelName,token(){
       if(!manual(active))return active;
+      if(saved[active])return saved[active];
       if(!sessions[active])throw Error("请先在模型设置中连接所选模型");
       return sessions[active];
-    },expired(){if(manual(active)){delete sessions[active];write(sessionStorage,sessionKey,sessions)}},
+    },expired(){if(manual(active)){delete saved[active];write(localStorage,savedKey,saved);delete sessions[active];write(sessionStorage,sessionKey,sessions)}},
     context(c){
       if(!c.annotation)return c;
       const {image,...annotation}=c.annotation;
