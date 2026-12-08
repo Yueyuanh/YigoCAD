@@ -67,6 +67,11 @@ class WorkbenchTests(unittest.TestCase):
             "annotation":{"points":points},"image":"must not be transmitted"}))
         self.assertEqual(build(Project(xml=result["xml"]))["meshes"]["p2"]["size"][0],50)
         path,body=self.server.calls[-1]
+        for _,attempt in self.server.calls[-2:]:
+            system=attempt["messages"][0]
+            self.assertEqual(system["role"],"system")
+            self.assertIn("装配接口：先规划，再生成特征",system["content"])
+            self.assertIn('op="cut"',system["content"])
         self.assertEqual(path,"/v1/chat/completions")
         content=body["messages"][1]["content"]
         self.assertIsInstance(content,str)
