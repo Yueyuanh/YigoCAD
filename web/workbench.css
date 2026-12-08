@@ -12,3 +12,27 @@
 
 
 .hide-ribbon{--ribbon:0px}.hide-ribbon .ribbon{display:none}body:not(.hide-ribbon) #headerLayout{display:none}.fold-params #paramsAll,.fold-history #play{display:none}.btn:hover,.icon:hover,.ribbon button:hover,#menu button:hover,.param-row:hover,.tree-row:hover{background:#e7eff6}.btn.primary:hover{background:#19538b}#dialogBody .error-text:empty{display:none}
+
+.chat-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  color: #4d456a;
+  background: #f5f3fa;
+  border: 1px solid #e2ddec;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.chat-activity small { margin-left: auto; color: #686179; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.activity-spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #d6cfe6;
+  border-top-color: #716091;
+  border-radius: 50%;
+  animation: chat-spin .85s linear infinite;
+}
+@keyframes chat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .activity-spinner { animation: none; } }

@@ -18,9 +18,9 @@ async function request(path,data,binary=false){
 function snapshot(){return {xml:state.xml,files:{...state.files}}}
 function saveLocal(){try{localStorage.setItem(storeKey,JSON.stringify({...snapshot(),messages:state.messages.slice(-24)}));$("saved").innerHTML='<i class="dot"></i> 已保存到本机'}catch{$("saved").textContent="本机存储已满"}}
 function stop(){state.playing=false;state.run++;if(state.model)timeline()}
-async function work(fn){
+async function work(fn,onError){
   if(state.busy){toast("正在重建，请稍候");return false}
-  stop();state.busy=true;status("正在重建");try{await fn();status("内核就绪");return true}catch(e){toast(e.message);status("操作未完成");return false}finally{state.busy=false}
+  stop();state.busy=true;status("正在重建");try{await fn();status("内核就绪");return true}catch(e){toast(e.message);onError?.(e);status("操作未完成");return false}finally{state.busy=false}
 }
 async function commit(next,{undo=true,fit=false,model=null}={}){
   const result=model||await request("build",next);
@@ -202,35 +202,66 @@ $("undo").onclick=()=>historyMove("undo");$("redo").onclick=()=>historyMove("red
 function renderChat(){
   $("messages").innerHTML=state.messages.map(m=>`<article class="msg ${m.role}"><div class="msg-head"><span class="${m.role==="user"?"user":"bot"}-symbol">${ico(m.role==="user"?"user-round":"sparkles")}</span>${m.role==="user"?"你":"意构助手"}<small>${esc(m.label||"")}</small></div><div class="bubble">${esc(m.text)}</div>${m.features?`<div class="build-card"><div class="card-title">${ico("circle-check")}<b>装配构建完成</b></div>${m.features.map(f=>`<div class="checkrow">${ico("check")}${esc(f)}</div>`).join("")}<div class="card-foot"><span>${esc(m.id)}.xml</span><span>${m.count} 个实例</span></div></div>`:""}</article>`).join("");icons();$("chat").scrollTop=$("chat").scrollHeight;
 }
+function showChatActivity(model,phase){
+  const started=performance.now();
+  const send=$("composer").querySelector(".send");
+  $("pendingModel").textContent=model;
+  $("pendingTime").textContent="0 秒";
+  $("chatPending").hidden=false;
+  $("pendingPhase").textContent=phase;
+  $("chat").scrollTop=$("chat").scrollHeight;
+  send.disabled=true;
+  $("chatReset").disabled=true;
+  const timer=setInterval(()=>{
+    $("pendingTime").textContent=Math.floor((performance.now()-started)/1000)+" 秒";
+  },1000);
+  return ()=>{
+    clearInterval(timer);
+    $("chatPending").hidden=true;
+    send.disabled=false;
+    $("chatReset").disabled=false;
+  };
+}
 function demoChat(){state.messages=[{role:"user",label:"示例",text:"建立一个带四个安装孔的轴承支座，轴孔直径 28 mm，底座长度 120 mm。"},{role:"assistant",label:"示例",text:"已建立参数化装配。轴承内外圈与座孔共享尺寸，可以在视图中直接修改。",features:["底座拉伸与四孔阵列","支承座体与同轴座孔","轴承内外圈与密封圈装配"],id:"BRG-001",count:5}];renderChat()}
 $("chatReset").onclick=()=>{state.messages=[];renderChat();clearAnnotation();saveLocal();$("prompt").focus()};
 $("quick").innerHTML=[["ruler","修改尺寸","把底座长度改为 140"],["box","添加零件","添加 40×20×8 的长方体"]].map(([i,n,v])=>`<button data-prompt="${v}">${ico(i)}${n}</button>`).join("");
 $("quick").onclick=e=>{const b=e.target.closest("button");if(b){$("prompt").value=b.dataset.prompt;$("prompt").focus()}};
 $("prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("composer").requestSubmit()}};
 $("composer").onsubmit=async e=>{
-  e.preventDefault();const message=$("prompt").value.trim();if(!message||state.busy)return;
+  e.preventDefault();const message=$("prompt").value.trim();if(!message||state.busy||!bench||!state.model)return;
   const before=state.model.steps.length,context={selection:state.selection,hit:state.pick,parameter:state.parameter,annotation:state.annotation,history:state.messages.slice(-8).map(m=>({role:m.role,text:m.text}))};
   state.messages.push({role:"user",text:message,label:state.annotation?"附视图标注":""});renderChat();$("prompt").value="";
-  let changed=false;
-  const ok=await work(async()=>{status("正在生成建模计划");const next=await request("plan",{...snapshot(),message,context:bench.context(context),provider:bench.token()});
-    changed=next.xml!==state.xml||JSON.stringify(next.files)!==JSON.stringify(state.files);
-    if(changed){
-      const original=state.model, first=next.steps>before?before+1:1;
-      document.querySelector(".workspace").inert=true;document.querySelector(".top").inert=true;
-      const draft={xml:next.xml,files:next.files};let frame;
-      try{
-        await tab("model");
-        for(let s=first;s<=next.steps;s++){
-          status("构建特征 "+s+" / "+next.steps);
-          frame=await request("build",{...draft,stage:s});state.model=frame;refresh(s===next.steps&&next.steps>before);
-          if(s<next.steps)await new Promise(r=>setTimeout(r,230));
-        }
-        await commit(draft,{model:frame});
-      }catch(err){state.model=original;refresh();throw err}
-      finally{document.querySelector(".workspace").inert=false;document.querySelector(".top").inert=false}
-    }
-    state.messages.push({role:"assistant",text:next.message,label:bench.modelName()});renderChat();saveLocal()});
-  if(!ok){$("prompt").value=message;state.messages.push({role:"assistant",text:"此次修改未应用，工程仍可继续编辑。"});renderChat()}
+  const model=bench.modelName();
+  const finishActivity=showChatActivity(model,state.onlineAI?"正在思考，等待建模方案…":"正在解析本地指令…");
+  try{
+    await work(async()=>{status("正在生成建模计划");const next=await request("plan",{...snapshot(),message,context:bench.context(context),provider:bench.token()});
+      const changed=next.xml!==state.xml||JSON.stringify(next.files)!==JSON.stringify(state.files);
+      if(changed){
+        const original=state.model, first=next.steps>before?before+1:1;
+        const editPanels=document.querySelectorAll(".workspace>.left,.workspace>.center,.compose-area,.top,.ribbon");
+        editPanels.forEach(panel=>panel.inert=true);
+        const draft={xml:next.xml,files:next.files};let frame;
+        try{
+          await tab("model");
+          for(let s=first;s<=next.steps;s++){
+            const progress="正在构建特征 "+s+" / "+next.steps;
+            $("pendingPhase").textContent=progress;
+            status(progress);
+            frame=await request("build",{...draft,stage:s});state.model=frame;refresh(s===next.steps&&next.steps>before);
+            if(s<next.steps)await new Promise(r=>setTimeout(r,230));
+          }
+          await commit(draft,{model:frame});
+        }catch(err){state.model=original;refresh();throw err}
+        finally{editPanels.forEach(panel=>panel.inert=false)}
+      }
+      state.messages.push({role:"assistant",text:next.message,label:model});
+    },err=>{
+      if(!$("prompt").value)$("prompt").value=message;
+      state.messages.push({role:"assistant",text:"处理失败："+err.message,label:model});
+    });
+  }finally{
+    finishActivity();renderChat();saveLocal();
+  }
 };
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("menu").hidden=true;if(!$("dialog").open){setTool("select");if(state.isolated)isolate(null)}}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"&&!e.target.closest("textarea,input")){e.preventDefault();historyMove(e.shiftKey?"redo":"undo")}});
 async function init(){icons();try{
