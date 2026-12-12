@@ -5,9 +5,15 @@ export function projectStore({request, snapshot, state, saved}) {
   function attach(data, fromDisk=false) {
     const threads=data.threads?.length?structuredClone(data.threads):[newChat(data.messages||[])];
     if(threads.some(t=>!Array.isArray(t.messages)||!t.id))throw Error("工程包的对话格式无效");
+    const draft=data.sketchbook;
+    if(draft!=null&&(!Array.isArray(draft.sheets)||draft.sheets.length>8||typeof draft.prompt!=="string"||
+        draft.sheets.some(s=>typeof s?.name!=="string"||s.name.length>60||!Array.isArray(s.strokes)||
+          s.strokes.some(line=>!Array.isArray(line)||!line.length||line.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isInteger)))))){
+      throw Error("工程包的手绘草图格式无效");
+    }
     const active=threads.find(t=>t.id===data.activeChat)||threads[0];
     record={id:fromDisk?data.id:crypto.randomUUID(),revision:fromDisk?data.revision:0,path:fromDisk?data.path:"",
-      threads,activeChat:active.id};
+      threads,activeChat:active.id,sketchbook:structuredClone(data.sketchbook??null)};
     state.messages=active.messages;
     dirty=!fromDisk;
     if(fromDisk)success();
@@ -18,7 +24,7 @@ export function projectStore({request, snapshot, state, saved}) {
     try{localStorage.setItem(selectionKey,record.id)}catch{}
   }
   function bundle() {
-    return {...snapshot(),name:state.model.name,threads:record.threads,activeChat:record.activeChat};
+    return {...snapshot(),name:state.model.name,threads:record.threads,activeChat:record.activeChat,sketchbook:record.sketchbook};
   }
   function write() {
     if(!record)return Promise.resolve(false);
@@ -61,5 +67,10 @@ export function projectStore({request, snapshot, state, saved}) {
     const chat=newChat([]);record.threads.unshift(chat);switchChat(chat.id);
   }
   window.addEventListener("beforeunload",event=>{if(dirty){event.preventDefault();event.returnValue=""}});
-  return {attach,initial,bundle,write,flush,startChat,switchChat,get current(){return record}};
+  function updateSketchbook(draft){
+    if(!record)return;
+    record.sketchbook=structuredClone(draft);
+    return write();
+  }
+  return {attach,initial,bundle,write,flush,startChat,switchChat,updateSketchbook,get current(){return record}};
 }

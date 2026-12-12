@@ -7,6 +7,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -34,6 +35,16 @@ class Chat(BaseModel):
     messages: list[dict]
 
 
+class SketchSheet(BaseModel):
+    name: str = Field(max_length=60)
+    strokes: list[Annotated[list[tuple[int,int]], Field(min_length=1)]]
+
+
+class Sketchbook(BaseModel):
+    sheets: list[SketchSheet] = Field(max_length=8)
+    prompt: str = ""
+
+
 class Bundle(BaseModel):
     id: UUID
     revision: int = Field(ge=0)
@@ -42,6 +53,7 @@ class Bundle(BaseModel):
     files: dict[str,str] = Field(default_factory=dict,max_length=32)
     threads: list[Chat] = Field(min_length=1)
     activeChat: UUID
+    sketchbook: Sketchbook | None = None
 
 
 def locate(project_id):

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .assistant import assistant
-from .providers import SPEC, environment, validate_provider, get_provider, remember, inference, propose, proposal_events
+from .providers import SPEC, environment, validate_provider, get_provider, remember, inference, proposal_events
 from .engineering import CATALOG, washer, cantilever
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .progress import activity
@@ -97,19 +97,32 @@ def export(req: Download):
     return Response(geometry(code,req.format,req.part),media_type="image/svg+xml" if req.format=="svg" else "application/octet-stream")
 
 
+def run_instruction(req,model,provider,validate,*,live=False):
+    if provider:
+        return (yield from proposal_events(provider,req.xml,req.files,req.message,req.context,model,validate,live=live))
+    if live:
+        yield activity("local","正在匹配本地建模指令")
+    source,message,files=assistant(req.xml,req.files,req.message,req.context,model)
+    if live and (source!=req.xml or files!=req.files):
+        yield from validate(source,files)
+    return source,message,files
+
+
 @app.post("/api/plan")
 def plan(req: Instruction):
-    model, _ = compile(req)
+    model,_=compile(req)
     provider=get_provider(req.provider)
-    if provider:
-        def validate(source,files):
-            draft=Project(xml=source,files=files)
-            result,_=compile(draft)
-            for stage in range(1,len(result["steps"])+1):
-                build(draft.model_copy(update={"stage":stage}))
-        updated,message,files=propose(provider,req.xml,req.files,req.message,req.context,model,validate)
-    else:
-        updated,message,files=assistant(req.xml,req.files,req.message,req.context,model)
+    def validate(source,files):
+        draft=Project(xml=source,files=files)
+        result,_=compile(draft)
+        for stage in range(1,len(result["steps"])+1):
+            build(draft.model_copy(update={"stage":stage}))
+    events=run_instruction(req,model,provider,validate)
+    try:
+        while True:
+            next(events)
+    except StopIteration as complete:
+        updated,message,files=complete.value
     candidate = Project(xml=updated,files=files)
     result,_=compile(candidate)
     return {"xml":updated,"files":files,"message":message,"steps":len(result["steps"])}
@@ -146,13 +159,7 @@ def live_plan(req: Instruction):
         yield from frames(source,files,geometry,previous)
     def events():
         yield activity("context","已读取当前工程",f"{len(model['instances'])} 个实例 · {len(model['parameters'])} 个驱动参数")
-        if provider:
-            source,message,files=yield from proposal_events(provider,req.xml,req.files,req.message,req.context,model,validate,live=True)
-        else:
-            yield activity("local","正在匹配本地建模指令")
-            source,message,files=assistant(req.xml,req.files,req.message,req.context,model)
-            if source!=req.xml or files!=req.files:
-                yield from validate(source,files)
+        source,message,files=yield from run_instruction(req,model,provider,validate,live=True)
         yield {"type":"done","xml":source,"files":files,"message":message}
     return stream(events())
 

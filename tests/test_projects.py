@@ -16,7 +16,8 @@ class ProjectDiskTests(unittest.TestCase):
         chat=uuid4()
         messages=[{"role":"user","text":str(i)} for i in range(40)]
         draft=Bundle(id=uuid4(),revision=0,name="轴承:实例",xml="<project/>",files={"part.xml":"<part/>"},
-                     threads=[{"id":chat,"messages":messages},{"id":uuid4(),"messages":[]}],activeChat=chat)
+                     threads=[{"id":chat,"messages":messages},{"id":uuid4(),"messages":[]}],activeChat=chat,
+                     sketchbook={"prompt":"按俯视图开孔","sheets":[{"name":"俯视","strokes":[[(1,2),(30,40)]]}]})
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,YIGO_PROJECT_DIR=tmp):
             receipt=save(draft)
             path=Path(receipt["path"])
@@ -24,6 +25,7 @@ class ProjectDiskTests(unittest.TestCase):
             contents=json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(contents["threads"][0]["messages"],messages)
             self.assertEqual(open_project(draft.id)["files"],draft.files)
+            self.assertEqual(open_project(draft.id)["sketchbook"],draft.model_dump(mode="json")["sketchbook"])
             self.assertEqual(projects()["items"],[receipt])
             with self.assertRaises(HTTPException) as stale:
                 save(draft)
